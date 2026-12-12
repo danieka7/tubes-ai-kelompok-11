@@ -28,6 +28,7 @@ dikirim sebagai dict `situasi` dan tool simulasi sebagai fungsi `simulate`
 import hashlib
 import json
 import math
+import re
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
@@ -347,20 +348,74 @@ class OperatorDrone:
         return "Keputusan diterima.", decision
 
 
+_STEP_RE = re.compile(r"^\s*L(\d+): (\w+)\((.*?)\) -> (.*)$")
+
+
+def _num(pattern, text):
+    m = re.search(pattern, text)
+    return m.group(1) if m else None
+
+
+def _short_simulation(text):
+    """Ringkas hasil simulasi_aksi (paragraf untuk LLM) menjadi satu baris angka.
+    Teks tak dikenal dikembalikan apa adanya supaya tidak ada info yang hilang."""
+    drone, tank = _num(r"HP drone (\d+/\d+)", text), _num(r"HP tank (\d+/\d+)", text)
+    if not (drone and tank):
+        return re.sub(r"^Setelah \w+: ", "", text)
+    dmg = _num(r"damage ke tank sekarang: (\d+)", text)
+    parts = [f"drone {drone}", f"tank {tank}" + (f" (-{dmg})" if dmg and dmg != "0" else "")]
+    if "Tank HANCUR" in text:
+        parts.append("TANK HANCUR")
+    elif "Drone ikut hancur" in text:
+        parts.append("drone ikut hancur")
+    balas = _num(r"HP drone menjadi (\d+)", text)
+    if balas:
+        parts.append(f"dibalas tank -> drone {balas}" + (" HANCUR" if "(drone HANCUR)" in text else ""))
+    total, rounds = _num(r"total damage ke tank (\d+)", text), _num(r"dalam (\d+) ronde", text)
+    if total:
+        parts.append(f"proyeksi {total} dmg/{rounds} ronde" + (" (tank hancur)" if "tank HANCUR" in text else ""))
+    nilai = _num(r"Nilai Alpha-Beta aksi ini: (-?\d+)", text)
+    if nilai:
+        parts.append(f"nilai AB {nilai}")
+    return " | ".join(parts)
+
+
+def _format_step(style, text):
+    """Satu baris jejak execution loop -> 'L1 spesialis Ofensif -> Serang: ...'."""
+    m = _STEP_RE.match(text)
+    if not m:
+        return style, "    " + text.strip()
+    step, tool, arg, result = m.groups()
+    if tool == "tanya_spesialis":
+        return style, f"    L{step} spesialis {arg} -> {result}"
+    if tool == "simulasi_aksi":
+        return style, f"    L{step} simulasi {ACTION_LABELS.get(arg, arg)} -> {_short_simulation(result)}"
+    return style, f"    L{step} {tool}({arg}) -> {result}"
+
+
 def format_decision(header, rec, baseline=None):
-    """Baris (gaya, teks) untuk Tab Komando. gaya: hdr|good|bad|warn|dim|normal."""
-    lines = [("hdr", header)] + [(style, text) for style, text in rec.get("jejak", [])]
+    """Baris (gaya, teks) untuk Tab Komando. gaya: hdr|good|bad|warn|dim|normal.
+
+    Urutan: keputusan dulu (yang paling dicari saat debug), lalu jejak execution
+    loop per langkah, pertimbangan CoT, dan statistik biaya di baris terakhir."""
+    verdict = ""
+    if baseline:
+        verdict = ("   | Alpha-Beta juga " if baseline == rec["aksi"] else "   | Alpha-Beta BEDA: ") \
+            + ACTION_LABELS[baseline]
+    lines = [("dim", ""), ("hdr", header),
+             ("good", f"  Keputusan: {ACTION_LABELS[rec['aksi']].upper()}{verdict}"),
+             ("normal", f"    Alasan: {rec['alasan']}")]
+    if rec.get("jejak"):
+        lines.append(("dim", "  Jejak execution loop (L = langkah):"))
+        lines += [_format_step(style, text) for style, text in rec["jejak"]]
     if rec.get("pertimbangan"):
-        lines.append(("dim", f"   Pertimbangan (CoT): {rec['pertimbangan']}"))
+        lines.append(("dim", f"  Pertimbangan (CoT): {rec['pertimbangan']}"))
     if rec.get("cached"):
-        stats = "dari cache"
+        stats = "diambil dari llm_cache.json (0 panggilan LLM)"
     else:
         stats = (f"{rec['langkah']} langkah, {rec['koreksi']} koreksi, {rec['calls']} panggilan LLM, "
                  f"{rec['tokens']} token, {rec['ms'] / 1000:.1f} s")
-    lines.append(("good", f"   Keputusan: {ACTION_LABELS[rec['aksi']]} -- {rec['alasan']}  [{stats}]"))
-    if baseline:
-        same = "sama" if baseline == rec["aksi"] else "BEDA"
-        lines.append(("dim", f"   Pembanding Alpha-Beta: {ACTION_LABELS[baseline]} ({same})"))
+    lines.append(("dim", f"  Biaya: {stats}"))
     return lines
 
 

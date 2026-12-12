@@ -959,11 +959,13 @@ OVERLAY_COLORS = {
 
 def overlay_wrapped_lines(trace, font, width):
     rows = []
-    width -= font.size("     ")[0]      # sisakan ruang untuk indentasi baris lanjutan
     for style, text in trace.lines:
-        parts = wrap_text(text, font, width)
+        # wrap_text membuang spasi depan; simpan indentasi supaya hierarki baris tetap terlihat
+        lead = " " * (len(text) - len(text.lstrip(" ")))
+        cont = lead + "  "      # baris lanjutan sedikit menjorok dari baris induknya
+        parts = wrap_text(text.strip(), font, width - font.size(cont)[0])
         for idx, part in enumerate(parts or [""]):
-            rows.append((style, ("     " if idx else "") + part))
+            rows.append((style, (cont if idx else lead) + part))
     return rows
 
 
@@ -5231,8 +5233,8 @@ class BattleController:
             rec = self.council.decide(battle_situation(state, len(self.enc.alive_drones())), self.briefing,
                                       battle_simulator(state))
         except LLMError as e:
-            self.council_lines += [("hdr", header), ("warn", f"   LLM gagal: {e}"),
-                                   ("warn", f"   Fallback Alpha-Beta: {ACTION_LABELS[baseline]}")]
+            self.council_lines += [("dim", ""), ("hdr", header), ("bad", f"  LLM gagal: {e}"),
+                                   ("warn", f"  Fallback Alpha-Beta: {ACTION_LABELS[baseline]}")]
             self._round_notes.append(f"   (LLM gagal, {state.npcSpec.name} memakai Alpha-Beta)")
             return baseline
         self.council_lines += llm_agents.format_decision(header, rec, baseline)
@@ -5312,18 +5314,15 @@ class BattleController:
 
     def llm_view_lines(self):
         """Bagian LLM di Tab Komando: briefing, transkrip operator, hasil Pelatih."""
-        lines = [("hdr", "OPERATOR DRONE -- Orchestrator (execution loop + tools) + spesialis Ofensif/Defensif/Logistik")]
-        if self.briefing:
-            lines.append(("dim", f"Briefing dari agent_memory.md ({len(self.briefing)} pelajaran terakhir):"))
-            lines += [("normal", f"   - {b}") for b in self.briefing]
-        else:
-            lines.append(("dim", "Belum ada briefing; Agen Pelatih menulisnya setelah battle mode LLM selesai."))
+        # Urutan: keputusan ronde ini dulu (paling sering dibaca), briefing statis di akhir.
+        lines = [("hdr", "OPERATOR DRONE -- keputusan ronde terakhir"),
+                 ("dim", "Orchestrator + spesialis Ofensif/Defensif/Logistik, tools: simulasi_aksi, putuskan")]
         if self.busy:
             lines.append(("warn", "Operator sedang berdiskusi..."))
         lines += self.council_lines or [("dim", "Belum ada keputusan operator. Mainkan satu ronde dulu.")]
         coach = self.coach_result
         if coach:
-            lines.append(("hdr", "AGEN PELATIH -- refleksi pasca-battle (episodic memory)"))
+            lines += [("dim", ""), ("hdr", "AGEN PELATIH -- refleksi pasca-battle (episodic memory)")]
             if coach["status"] == "running":
                 lines.append(("warn", "Pelatih sedang membaca log battle..."))
             elif coach["status"] == "error":
@@ -5333,6 +5332,12 @@ class BattleController:
                 lines += [("good", f"Pelajaran baru: {p}") for p in coach["pelajaran"]]
                 lines.append(("dim", f"Disimpan ke agent_memory.md ({coach['tokens']} token); "
                                      "dibacakan sebagai briefing di battle berikutnya."))
+        lines += [("dim", ""), ("hdr", f"BRIEFING -- {len(self.briefing)} pelajaran terakhir dari agent_memory.md")]
+        if self.briefing:
+            lines += [("normal", f"  {i}. {b}") for i, b in enumerate(self.briefing, 1)]
+        else:
+            lines.append(("dim", "  Belum ada; Agen Pelatih menulisnya setelah battle mode LLM selesai."))
+        lines.append(("dim", ""))
         return lines
 
     def update(self, now_ms):
