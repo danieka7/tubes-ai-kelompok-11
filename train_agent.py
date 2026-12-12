@@ -18,10 +18,8 @@ from collections import Counter
 os.environ.setdefault("SDL_VIDEODRIVER", "dummy")
 
 import llm_agents  # noqa: E402
-from tank_vs_drone_simulasi_ukraina import (  # noqa: E402
-    battle_simulator, battle_situation, CachedChooser, Encounter, NPC, SIM_ROUND_LIMIT,
-    skilled_policy, TUNED_PARAMS,
-)
+from battle import battle_simulator, battle_situation, Encounter, NPC, TUNED_PARAMS  # noqa: E402
+from tank_vs_drone_simulasi_ukraina import CachedChooser, SIM_ROUND_LIMIT, skilled_policy  # noqa: E402
 from llm_client import LLMError  # noqa: E402
 
 

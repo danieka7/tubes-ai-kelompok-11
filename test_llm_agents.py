@@ -114,7 +114,7 @@ class TestLlmAgents(unittest.TestCase):
 
     def test_damage_race_projection(self):
         os.environ.setdefault("SDL_VIDEODRIVER", "dummy")
-        import tank_vs_drone_simulasi_ukraina as g
+        import battle as g
         spec = g.build_loadouts(g.TUNED_PARAMS)[g.LOADOUT_MISIL]
         st = g.BattleState(playerHP=40, npcHP=12, playerRepairKits=0, npcRepairKits=2, playerDefending=False,
                            npcDefending=False, turnOwner=g.NPC, turnIndex=5, playerMaxHP=225, npcSpec=spec)
