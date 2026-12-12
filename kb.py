@@ -427,13 +427,6 @@ class KbTrace:
     def add(self, style, text):
         self.lines.append((style, text))
 
-    def add_proof(self, proof, header="Bukti resolusi (negasikan goal, cari klausa kosong):"):
-        self.add("hdr", header)
-        for line in proof.lines:
-            self.add("normal", line)
-        if proof.rules_used:
-            self.add("dim", "Aturan KB dipakai: " + ", ".join(proof.rules_used) + f"  |  klausa dibangkitkan: {proof.generated}")
-
     def add_kb(self, kb, step="1."):
         """Daftar aturan KB beserta jumlah klausa CNF-nya."""
         self.add("hdr", f"{step} KB {kb.name}: {len(kb.rules)} aturan -> {kb.rule_clause_count} klausa CNF "

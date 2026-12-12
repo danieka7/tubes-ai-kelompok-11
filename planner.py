@@ -210,7 +210,6 @@ class PlanResult:
     cost: float
     expanded: int
     h0: float
-    final_state: frozenset
     method: str = ""
     limit_hit: bool = False
     pruned: int = 0        # regresi: subgoal yang dipangkas mutex
@@ -230,7 +229,7 @@ def plan_forward(initial, goal, actions, use_heuristic=True, expansion_limit=400
     h0 = reach.h(initial, goal)
     method = "A* (h-max)" if use_heuristic else "UCS (h=0)"
     if h0 == math.inf:
-        return PlanResult(False, [], math.inf, 0, h0, initial, method)
+        return PlanResult(False, [], math.inf, 0, h0, method)
     tie = itertools.count()
     frontier = [(h0 if use_heuristic else 0.0, 0.0, next(tie), initial, ())]
     best_g = {initial: 0.0}
@@ -240,9 +239,9 @@ def plan_forward(initial, goal, actions, use_heuristic=True, expansion_limit=400
         if g > best_g.get(state, math.inf):
             continue
         if goal <= state:
-            return PlanResult(True, list(plan), g, expanded, h0, state, method)
+            return PlanResult(True, list(plan), g, expanded, h0, method)
         if expanded >= expansion_limit:
-            return PlanResult(False, [], math.inf, expanded, h0, initial, method, limit_hit=True)
+            return PlanResult(False, [], math.inf, expanded, h0, method, limit_hit=True)
         expanded += 1
         for act in actions:
             if not act.pre <= state:
@@ -256,7 +255,7 @@ def plan_forward(initial, goal, actions, use_heuristic=True, expansion_limit=400
                 continue
             best_g[nxt] = g2
             heapq.heappush(frontier, (g2 + h, g2, next(tie), nxt, plan + (act,)))
-    return PlanResult(False, [], math.inf, expanded, h0, initial, method)
+    return PlanResult(False, [], math.inf, expanded, h0, method)
 
 
 # ---- 13.5 planning graph (GraphPlan) dengan mutex ------------------------------
@@ -285,9 +284,7 @@ class PlanningGraph:
     def __init__(self, init, goal, actions, max_levels=40):
         self.goal = frozenset(goal)
         facts = sorted(set(init) | {f for a in actions for f in a.pre | a.add | a.dele} | self.goal)
-        self.fact_names = facts
         self.fid = {f: i for i, f in enumerate(facts)}
-        self.real_actions = list(actions)
         n_real = len(actions)
         # aksi nyata + satu no-op (persistence) per fakta
         self.pre, self.add, self.dele = [], [], []
@@ -406,10 +403,6 @@ class PlanningGraph:
             return True
         return bool(last.fact_mutex.get(i, 0) >> j & 1)
 
-    def reachable_final(self, f):
-        i = self.fid.get(f)
-        return i is not None and bool(self.levels[-1].facts >> i & 1)
-
     def summary_rows(self):
         rows = []
         for i, lv in enumerate(self.levels):
@@ -442,7 +435,7 @@ def plan_regression(initial, goal, actions, graph=None, expansion_limit=4000, tr
     h0 = h(goal)
     method = "regresi (A* mundur)"
     if h0 == math.inf:
-        return PlanResult(False, [], math.inf, 0, h0, goal, method)
+        return PlanResult(False, [], math.inf, 0, h0, method)
     tie = itertools.count()
     frontier = [(h0, 0.0, next(tie), goal, ())]
     best = {goal: 0.0}
@@ -453,7 +446,7 @@ def plan_regression(initial, goal, actions, graph=None, expansion_limit=4000, tr
         if g_cost > best.get(g, math.inf):
             continue
         if g <= initial:
-            return PlanResult(True, list(plan), g_cost, expanded, h0, g, method, pruned=pruned, trace=trace)
+            return PlanResult(True, list(plan), g_cost, expanded, h0, method, pruned=pruned, trace=trace)
         if expanded >= expansion_limit:
             break
         expanded += 1
