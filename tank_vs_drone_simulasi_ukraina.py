@@ -1744,6 +1744,74 @@ class Encounter:
         return f"#{drone.drone_id} {drone.loadout.name}: {label} (HP tank {max(0, self.tank_hp):.0f})"
 
 
+# =============================================================================
+# BAGIAN 8.4 -- PROYEKSI & SIMULASI DUEL UNTUK AGEN LLM (tanpa pygame)
+# =============================================================================
+def damage_race(state, first):
+    """Proyeksi untuk agen LLM: drone melakukan `first`, lalu tiap ronde tank menyerang
+    drone ini dan drone membalas: REPAIR bila serangan tank berikutnya akan
+    menghancurkannya dan kit masih ada, selain itu ATTACK. Berhenti bila salah satu hancur.
+
+    Returns (total damage ke tank, jumlah ronde, tank hancur?). Asumsi terburuk bagi
+    drone: tank selalu menargetkan drone ini dan tidak reparasi."""
+    s, rounds = state.apply_action(first), 1
+    while not s.is_terminal() and rounds < 60:
+        s = s.apply_action(ACT_ATTACK)          # giliran tank
+        if s.is_terminal():
+            break
+        doomed = s.npcHP <= ATTACK_DAMAGE and s.npcRepairKits > 0 and not s.npcSpec.suicide
+        s, rounds = s.apply_action(ACT_REPAIR if doomed else ACT_ATTACK), rounds + 1
+    return state.playerHP - max(0.0, s.playerHP), rounds, s.playerHP <= 0
+
+
+def battle_situation(state, drones_alive):
+    """Duel 1-lawan-1 -> dict polos untuk agen LLM (dibaca llm_agents.describe).
+
+    Nomor ronde sengaja tidak dimasukkan supaya state yang sama di ronde lain
+    tetap kena cache Operator Drone."""
+    spec = state.npcSpec
+    return {
+        "loadout": spec.name, "drone_hp": round(state.npcHP, 1), "drone_max_hp": spec.max_hp,
+        "drone_kits": state.npcRepairKits, "drone_damage": spec.damage, "drone_pierce": spec.pierce,
+        "drone_defending": state.npcDefending,
+        "tank_hp": round(state.playerHP, 1), "tank_max_hp": state.playerMaxHP,
+        "tank_kits": state.playerRepairKits, "tank_defending": state.playerDefending,
+        "tank_damage": ATTACK_DAMAGE, "defend_reduction": DEFEND_REDUCTION,
+        "repair_heal": REPAIR_HEAL_AMOUNT, "drones_alive": drones_alive,
+        "legal": state.legal_actions(),
+        "proyeksi": {a: [round(d, 1), r] for a in state.legal_actions() for d, r, _ in [damage_race(state, a)]},
+    }
+
+
+def battle_simulator(state):
+    """Tool `simulasi_aksi` untuk agen LLM: dry-run satu aksi drone dari duel `state`.
+
+    Memakai apply_action() yang sama dengan Minimax (state tidak dimutasi), lalu
+    proyeksi damage_race(): berapa total damage drone ini ke tank sebelum hancur, dan
+    nilai Alpha-Beta aksi itu (komputasi presisi sebagai tool, Materi 10)."""
+    minimax = MinimaxAgent()
+    best = minimax.choose_action(state, build_tree=False)
+    scores = dict(minimax.root_action_scores)
+
+    def simulate(aksi):
+        after = state.apply_action(aksi)
+        text = (f"Setelah {aksi}: HP drone {max(0, after.npcHP):.0f}/{state.npcSpec.max_hp}, "
+                f"kit drone {after.npcRepairKits}, HP tank {max(0, after.playerHP):.0f}/{state.playerMaxHP} "
+                f"(damage ke tank sekarang: {state.playerHP - max(0, after.playerHP):.0f}).")
+        if after.playerHP <= 0:
+            return text + " Tank HANCUR, drone menang."
+        if after.npcHP <= 0:
+            return text + " Drone ikut hancur."
+        total, rounds, tank_dead = damage_race(state, aksi)
+        return text + (f" Proyeksi bila setelah ini drone ATTACK (REPAIR saat nyaris hancur) dan tank terus "
+                       f"menyerang drone ini: "
+                       f"total damage ke tank {total:.0f} dalam {rounds} ronde"
+                       + (", tank HANCUR." if tank_dead else ", lalu drone hancur.")
+                       + f" Nilai Alpha-Beta aksi ini: {scores[aksi]:.0f} (lebih tinggi lebih baik bagi drone; "
+                       f"terbaik menurut Alpha-Beta: {best}).")
+    return simulate
+
+
 # #############################################################################
 # MODUL balance.py
 # #############################################################################
@@ -4821,71 +4889,6 @@ def _make_option_row(x, y, width, items, height=26, gap=6, cols=None):
         idx += cols
         cur_y += height + gap
     return buttons, cur_y
-
-
-def damage_race(state, first):
-    """Proyeksi untuk agen LLM: drone melakukan `first`, lalu tiap ronde tank menyerang
-    drone ini dan drone membalas: REPAIR bila serangan tank berikutnya akan
-    menghancurkannya dan kit masih ada, selain itu ATTACK. Berhenti bila salah satu hancur.
-
-    Returns (total damage ke tank, jumlah ronde, tank hancur?). Asumsi terburuk bagi
-    drone: tank selalu menargetkan drone ini dan tidak reparasi."""
-    s, rounds = state.apply_action(first), 1
-    while not s.is_terminal() and rounds < 60:
-        s = s.apply_action(ACT_ATTACK)          # giliran tank
-        if s.is_terminal():
-            break
-        doomed = s.npcHP <= ATTACK_DAMAGE and s.npcRepairKits > 0 and not s.npcSpec.suicide
-        s, rounds = s.apply_action(ACT_REPAIR if doomed else ACT_ATTACK), rounds + 1
-    return state.playerHP - max(0.0, s.playerHP), rounds, s.playerHP <= 0
-
-
-def battle_situation(state, drones_alive):
-    """Duel 1-lawan-1 -> dict polos untuk agen LLM (dibaca llm_agents.describe).
-
-    Nomor ronde sengaja tidak dimasukkan supaya state yang sama di ronde lain
-    tetap kena cache Operator Drone."""
-    spec = state.npcSpec
-    return {
-        "loadout": spec.name, "drone_hp": round(state.npcHP, 1), "drone_max_hp": spec.max_hp,
-        "drone_kits": state.npcRepairKits, "drone_damage": spec.damage, "drone_pierce": spec.pierce,
-        "drone_defending": state.npcDefending,
-        "tank_hp": round(state.playerHP, 1), "tank_max_hp": state.playerMaxHP,
-        "tank_kits": state.playerRepairKits, "tank_defending": state.playerDefending,
-        "tank_damage": ATTACK_DAMAGE, "defend_reduction": DEFEND_REDUCTION,
-        "repair_heal": REPAIR_HEAL_AMOUNT, "drones_alive": drones_alive,
-        "legal": state.legal_actions(),
-        "proyeksi": {a: [round(d, 1), r] for a in state.legal_actions() for d, r, _ in [damage_race(state, a)]},
-    }
-
-
-def battle_simulator(state):
-    """Tool `simulasi_aksi` untuk agen LLM: dry-run satu aksi drone dari duel `state`.
-
-    Memakai apply_action() yang sama dengan Minimax (state tidak dimutasi), lalu
-    proyeksi damage_race(): berapa total damage drone ini ke tank sebelum hancur, dan
-    nilai Alpha-Beta aksi itu (komputasi presisi sebagai tool, Materi 10)."""
-    minimax = MinimaxAgent()
-    best = minimax.choose_action(state, build_tree=False)
-    scores = dict(minimax.root_action_scores)
-
-    def simulate(aksi):
-        after = state.apply_action(aksi)
-        text = (f"Setelah {aksi}: HP drone {max(0, after.npcHP):.0f}/{state.npcSpec.max_hp}, "
-                f"kit drone {after.npcRepairKits}, HP tank {max(0, after.playerHP):.0f}/{state.playerMaxHP} "
-                f"(damage ke tank sekarang: {state.playerHP - max(0, after.playerHP):.0f}).")
-        if after.playerHP <= 0:
-            return text + " Tank HANCUR, drone menang."
-        if after.npcHP <= 0:
-            return text + " Drone ikut hancur."
-        total, rounds, tank_dead = damage_race(state, aksi)
-        return text + (f" Proyeksi bila setelah ini drone ATTACK (REPAIR saat nyaris hancur) dan tank terus "
-                       f"menyerang drone ini: "
-                       f"total damage ke tank {total:.0f} dalam {rounds} ronde"
-                       + (", tank HANCUR." if tank_dead else ", lalu drone hancur.")
-                       + f" Nilai Alpha-Beta aksi ini: {scores[aksi]:.0f} (lebih tinggi lebih baik bagi drone; "
-                       f"terbaik menurut Alpha-Beta: {best}).")
-    return simulate
 
 
 class BattleController:
