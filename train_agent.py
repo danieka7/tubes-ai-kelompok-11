@@ -18,27 +18,30 @@ from collections import Counter
 os.environ.setdefault("SDL_VIDEODRIVER", "dummy")
 
 import llm_agents  # noqa: E402
-import tank_vs_drone_simulasi_ukraina as g  # noqa: E402
+from tank_vs_drone_simulasi_ukraina import (  # noqa: E402
+    battle_simulator, battle_situation, CachedChooser, Encounter, NPC, SIM_ROUND_LIMIT,
+    skilled_policy, TUNED_PARAMS,
+)
 from llm_client import LLMError  # noqa: E402
 
 
 def play(seed, chooser):
     """Satu battle penuh melawan skilled_policy. Returns (Encounter, baris log)."""
     rng = random.Random(seed)
-    enc = g.Encounter(g.TUNED_PARAMS, rng)
+    enc = Encounter(TUNED_PARAMS, rng)
     chooser.enc = enc   # Operator perlu tahu jumlah drone hidup
     trace = []
-    while not enc.is_over() and enc.round_no <= g.SIM_ROUND_LIMIT:
+    while not enc.is_over() and enc.round_no <= SIM_ROUND_LIMIT:
         trace.append(f"-- Ronde {enc.round_no} | HP tank {max(0, enc.tank_hp):.0f}/{enc.tank_max_hp}, "
                      f"kit tank {enc.tank_repair_kits}")
-        action, target = g.skilled_policy(enc, rng)
+        action, target = skilled_policy(enc, rng)
         trace += enc.play_round(action, target, chooser)
         trace += chooser.notes
         chooser.notes = []
     return enc, trace
 
 
-class AlphaBetaChooser(g.CachedChooser):
+class AlphaBetaChooser(CachedChooser):
     """Drone Alpha-Beta sebagai patokan tantangan."""
     enc, notes = None, []
 
@@ -48,14 +51,14 @@ class OperatorChooser:
 
     def __init__(self, briefing):
         self.council = llm_agents.OperatorDrone()
-        self.fallback = g.CachedChooser()
+        self.fallback = CachedChooser()
         self.briefing, self.enc = briefing, None
         self.actions, self.calls, self.fallbacks, self.notes = Counter(), 0, 0, []
 
     def __call__(self, state):
         alive = len(self.enc.alive_drones())
         try:
-            rec = self.council.decide(g.battle_situation(state, alive), self.briefing, g.battle_simulator(state))
+            rec = self.council.decide(battle_situation(state, alive), self.briefing, battle_simulator(state))
         except LLMError as e:
             self.fallbacks += 1
             self.notes.append(f"   (LLM gagal: {e}; {state.npcSpec.name} memakai Alpha-Beta)")
@@ -85,7 +88,7 @@ def main():
         t0 = time.perf_counter()
         enc, trace = play(seed, chooser)
         lost, pct = summary(enc)
-        won = enc.winner() == g.NPC
+        won = enc.winner() == NPC
         outcome = (f"Drone {'MENANG' if won else 'KALAH'} setelah {enc.round_no} ronde "
                    f"(HP tank tersisa {max(0, enc.tank_hp):.0f}/{enc.tank_max_hp})")
         acts = ", ".join(f"{a} {n}x" for a, n in chooser.actions.most_common())
