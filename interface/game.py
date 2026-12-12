@@ -10,29 +10,29 @@ from functools import lru_cache
 
 import pygame
 
-import ui
-from world import (
+from interface import ui
+from environment.world import (
     ARTILLERY, BRIDGE, CAMP, COLS, DRONE_TERRAIN_COST, format_map_debug_lines, generate_map,
     is_blocked, MAP_DEBUG_LINE_H, pick_random_start_positions, RIVER, ROCK, ROWS, RUIN, TREE,
 )
-from pathfinding import (
+from environment.pathfinding import (
     can_detect_tank, find_nearest_search_index, generate_search_pattern, neighbors, search,
     SearchResult,
 )
-from ui import (
+from interface.ui import (
     apply_layout, AUTO_CHASE_TICK_MS, BOARD_X, BOARD_Y, Button, COLORS, draw_arrow,
     draw_kb_overlay, INTRO_MOVE_TICK_MS, LEGEND_BLOCK_H, LEGEND_ITEMS, lerp_color, MDP_HEAT_HIGH,
     MDP_HEAT_LOW, PANEL_Y, SCAN_PATH_PAUSE_MS, SCAN_REVEAL_PER_TICK, SCAN_TICK_MS, wrap_text,
 )
-from battle import BATTLE_TRIGGER_DISTANCE
-from kb import (
+from combat.battle import BATTLE_TRIGGER_DISTANCE
+from reasoning.kb import (
     advisor_ask, ADVISOR_QUESTION, cell_name, COMMAND_RADAR_RADIUS, KbTrace, NPC_KB, npc_share_ask,
 )
-from mdp import (
+from reasoning.mdp import (
     BeliefPolicy, MDP_ACTIONS, MDP_DEFAULT_GAMMA, MDP_GAMMAS, MDP_WEATHER, MDPCache,
     REPORT_ACCURACY, WEATHER_PRIOR, WeatherBelief,
 )
-from battle_ui import BattleController
+from interface.battle_ui import BattleController
 
 
 POLICY_CACHE_SIZE = 8           # kebijakan MEU (goal x belief) yang disimpan

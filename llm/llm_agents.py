@@ -33,7 +33,7 @@ import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
 
-from llm_client import HERE, LLMError, chat_json, chat_tools
+from llm.llm_client import HERE, LLMError, chat_json, chat_tools
 
 MEMORY_PATH = HERE / "agent_memory.md"
 CACHE_PATH = HERE / "llm_cache.json"

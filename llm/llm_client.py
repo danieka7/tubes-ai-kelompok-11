@@ -4,8 +4,8 @@ Server yang bisa dipakai cukup dengan mengganti LLM_BASE_URL: LM Studio
 (default), Ollama (http://localhost:11434/v1), llama.cpp server, atau API cloud
 seperti Groq. Hanya memakai pustaka standar Python, jadi tidak ada dependensi baru.
 
-Konfigurasi dibaca dari variabel lingkungan atau file .env di folder ini
-(lihat .env.example):
+Konfigurasi dibaca dari variabel lingkungan atau file .env
+(lihat .env.example) di akar proyek:
   LLM_BASE_URL  alamat server, default http://127.0.0.1:1234/v1 (LM Studio). Pakai
                 127.0.0.1, bukan localhost: di Windows localhost dicoba lewat IPv6
                 dulu dan tiap panggilan tertunda ~2 detik.
@@ -26,7 +26,7 @@ import urllib.request
 from contextlib import contextmanager
 from pathlib import Path
 
-HERE = Path(__file__).resolve().parent
+HERE = Path(__file__).resolve().parent.parent   # akar proyek: .env, log, cache, memori
 LOG_PATH = HERE / "llm_log.jsonl"
 
 

@@ -5,7 +5,7 @@ BAGIAN 9 -- LOCAL SEARCH UNTUK KESEIMBANGAN (tidak terlalu mudah/sulit)
 import random
 from dataclasses import dataclass
 
-from battle import (
+from combat.battle import (
     ACT_ATTACK, ACT_DEFEND, ACT_REPAIR, BalanceParams, BATTLE_DEFAULT_DEPTH, Encounter,
     EVAL_FUNCTIONS, MinimaxAgent, MODE_ALPHABETA, PLAYER, REPAIR_HEAL_AMOUNT, TUNED_PARAMS,
 )

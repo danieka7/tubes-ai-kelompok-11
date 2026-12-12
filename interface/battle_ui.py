@@ -9,23 +9,23 @@ import time
 
 import pygame
 
-import llm_agents                   # Paket 4: Operator Drone (multi-agent) + Agen Pelatih
-from llm_client import LLMError
-import ui
-from ui import BATTLE_AREA_MARGIN, BOARD_Y, Button, COLORS, draw_kb_overlay, wrap_text
-from battle import (
+from llm import llm_agents                   # Paket 4: Operator Drone (multi-agent) + Agen Pelatih
+from llm.llm_client import LLMError
+from interface import ui
+from interface.ui import BATTLE_AREA_MARGIN, BOARD_Y, Button, COLORS, draw_kb_overlay, wrap_text
+from combat.battle import (
     ACT_ATTACK, ACT_DEFEND, ACT_REPAIR, ACTION_LABELS, ACTION_ORDERS, BATTLE_ACTION_H,
     BATTLE_ACTION_TOP, BATTLE_DEFAULT_DEPTH, BATTLE_LOG_MAX, battle_simulator, battle_situation,
     Encounter, EVAL_FUNCTIONS, LOCAL_MODES, MAX_ACTIVE_DRONES, MinimaxAgent, MODE_ALPHABETA,
     MODE_ANNEAL, MODE_EXPECTIMAX, MODE_HILL, MODE_LLM, MODE_MINIMAX, NPC, PLAYER, ROSTER_BAR_H,
     ROSTER_BAR_W, ROSTER_BAR_X, ROSTER_ROW_H, ROSTER_TAG_X, ROSTER_TOP, TUNED_PARAMS,
 )
-from npc_local_search import (
+from combat.npc_local_search import (
     ADVERSARIAL_EXPERIMENT_HEADERS, EXPERIMENT_SEED, LOCAL_DEFAULT_HORIZON,
     LOCAL_EXPERIMENT_HEADERS, LocalSearchAgent,
 )
-from kb import KbTrace
-from command import COMMAND_KB, CommandCenter
+from reasoning.kb import KbTrace
+from reasoning.command import COMMAND_KB, CommandCenter
 
 
 # =============================================================================

@@ -3,3 +3,4 @@ __pycache__/
 .env
 llm_cache.json
 llm_log.jsonl
+materi

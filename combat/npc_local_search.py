@@ -5,7 +5,7 @@ BAGIAN 10 -- LOCAL SEARCH NPC (HILL CLIMBING & SIMULATED ANNEALING)
 import math
 import random
 
-from battle import (
+from combat.battle import (
     ACT_ATTACK, ACT_DEFEND, ACT_REPAIR, battle_eval_default, battle_utility, LOCAL_MODES,
     MODE_HILL, NPC,
 )

@@ -6,8 +6,8 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-import llm_agents
-from llm_client import LLMError, parse_json_reply
+from llm import llm_agents
+from llm.llm_client import LLMError, parse_json_reply
 
 SITUASI = {
     "loadout": "Misil", "drone_hp": 20.0, "drone_max_hp": 35, "drone_kits": 0, "drone_damage": 14,
@@ -43,7 +43,7 @@ class TestLlmAgents(unittest.TestCase):
             parse_json_reply("tidak ada json")
 
     def test_chat_json_retries_without_schema_on_empty_reply(self):
-        import llm_client
+        from llm import llm_client
         replies = [{"choices": [{"message": {"content": ""}}]},
                    {"choices": [{"message": {"content": '{"aksi": "DEFEND", "alasan": "x"}'}}]}]
         sent = []
@@ -114,7 +114,7 @@ class TestLlmAgents(unittest.TestCase):
 
     def test_damage_race_projection(self):
         os.environ.setdefault("SDL_VIDEODRIVER", "dummy")
-        import battle as g
+        from combat import battle as g
         spec = g.build_loadouts(g.TUNED_PARAMS)[g.LOADOUT_MISIL]
         st = g.BattleState(playerHP=40, npcHP=12, playerRepairKits=0, npcRepairKits=2, playerDefending=False,
                            npcDefending=False, turnOwner=g.NPC, turnIndex=5, playerMaxHP=225, npcSpec=spec)

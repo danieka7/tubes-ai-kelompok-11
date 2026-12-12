@@ -11,9 +11,9 @@ import re
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from world import is_blocked
-from pathfinding import has_line_of_sight
-from battle import BATTLE_TRIGGER_DISTANCE
+from environment.world import is_blocked
+from environment.pathfinding import has_line_of_sight
+from combat.battle import BATTLE_TRIGGER_DISTANCE
 
 
 # =============================================================================
@@ -472,7 +472,7 @@ class KbTrace:
 # =============================================================================
 # BAGIAN 12.5 -- PEMUAT ATURAN (kb_rules.txt + fallback di kode)
 # =============================================================================
-RULES_FILE = Path(__file__).with_name("kb_rules.txt")
+RULES_FILE = Path(__file__).resolve().parent.parent / "data" / "kb_rules.txt"
 
 # Fallback bila kb_rules.txt hilang / salah sintaks. Isinya sama dengan file.
 DEFAULT_RULES = {

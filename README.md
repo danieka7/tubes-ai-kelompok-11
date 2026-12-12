@@ -4,10 +4,10 @@ Dokumen ini hanya menjelaskan tambahan **Tahap 5** pada simulasi *Tank vs Drone*
 
 | Materi | Topik                                              | Bagian kode                                                     |
 | ------ | -------------------------------------------------- | --------------------------------------------------------------- |
-| 10     | LLM sebagai agent (tools, execution loop, memori)  | [`llm_agents.py`](llm_agents.py), [`llm_client.py`](llm_client.py) |
-| 11     | Multi-agent system (Agent-as-a-Tool)               | `OperatorDrone` di [`llm_agents.py`](llm_agents.py)             |
+| 10     | LLM sebagai agent (tools, execution loop, memori)  | [`llm_agents.py`](llm/llm_agents.py), [`llm_client.py`](llm/llm_client.py) |
+| 11     | Multi-agent system (Agent-as-a-Tool)               | `OperatorDrone` di [`llm_agents.py`](llm/llm_agents.py)         |
 
-LLM lokal dipasang ke mode battle. Integrasinya ke game ada di `BattleController` pada [`battle_ui.py`](battle_ui.py). Penjelasan Tahap 4 (Materi 07–09) ada di branch `Tahap-4`.
+LLM lokal dipasang ke mode battle. Integrasinya ke game ada di `BattleController` pada [`battle_ui.py`](interface/battle_ui.py). Penjelasan Tahap 4 (Materi 07–09) ada di branch `Tahap-4`.
 
 ---
 
@@ -17,30 +17,37 @@ LLM lokal dipasang ke mode battle. Integrasinya ke game ada di `BattleController
 pip install pygame
 python tank_vs_drone_simulasi_ukraina.py   # permainan
 python train_agent.py 6 1000               # training Agen Pelatih tanpa layar
-python -m unittest test_llm_agents         # tes offline
+python -m unittest discover -s tests -t .  # tes offline
 ```
 
 ---
 
 ## Struktur kode
 
-Kode game dipecah per topik. Urutan di tabel juga urutan impor: sebuah modul hanya mengimpor modul di atasnya.
+Kode game dikelompokkan per fungsi ke dalam folder (paket Python). Urutan di tabel juga urutan impor: sebuah modul hanya mengimpor modul di atasnya. Jalankan semua perintah dari akar proyek.
 
-| File                                                                 | Isi                                                        |
-| -------------------------------------------------------------------- | ---------------------------------------------------------- |
-| [`world.py`](world.py)                                               | Konstanta medan, pembangkit peta (CSP)                     |
-| [`pathfinding.py`](pathfinding.py)                                   | UCS / A*, line of sight, pola pencarian                    |
-| [`ui.py`](ui.py)                                                     | Warna, tata letak layar, tombol, overlay inferensi         |
-| [`battle.py`](battle.py)                                             | Minimax / Alpha-Beta, loadout, `Encounter`, simulasi duel untuk LLM |
-| [`balance.py`](balance.py)                                           | Local search untuk keseimbangan, `--tune`                  |
-| [`npc_local_search.py`](npc_local_search.py)                         | Hill Climbing & Simulated Annealing untuk NPC              |
-| [`kb.py`](kb.py)                                                     | Knowledge base FOL, resolusi, pemuat `kb_rules.txt`        |
-| [`planner.py`](planner.py)                                           | STRIPS, planning graph                                     |
-| [`command.py`](command.py)                                           | Pusat komando musuh (KB + planner logistik)                |
-| [`mdp.py`](mdp.py)                                                   | MDP, value iteration, Bayes & MEU, `--mdp-report`          |
-| [`battle_ui.py`](battle_ui.py)                                       | `BattleController` dan `BattleHUD` (mode battle)           |
-| [`game.py`](game.py)                                                 | Kelas `Game` (mode eksplorasi)                             |
-| [`tank_vs_drone_simulasi_ukraina.py`](tank_vs_drone_simulasi_ukraina.py) | `main()`: titik masuk dan main loop                    |
+| Folder         | File                                                                 | Isi                                                        |
+| -------------- | -------------------------------------------------------------------- | ---------------------------------------------------------- |
+| `environment/` | [`world.py`](environment/world.py)                                   | Konstanta medan, pembangkit peta (CSP)                     |
+|                | [`pathfinding.py`](environment/pathfinding.py)                       | UCS / A*, line of sight, pola pencarian                    |
+| `interface/`   | [`ui.py`](interface/ui.py)                                           | Warna, tata letak layar, tombol, overlay inferensi         |
+| `combat/`      | [`battle.py`](combat/battle.py)                                      | Minimax / Alpha-Beta, loadout, `Encounter`, simulasi duel untuk LLM |
+|                | [`balance.py`](combat/balance.py)                                    | Local search untuk keseimbangan, `--tune`                  |
+|                | [`npc_local_search.py`](combat/npc_local_search.py)                  | Hill Climbing & Simulated Annealing untuk NPC              |
+| `reasoning/`   | [`kb.py`](reasoning/kb.py)                                           | Knowledge base FOL, resolusi, pemuat `data/kb_rules.txt`   |
+|                | [`planner.py`](reasoning/planner.py)                                 | STRIPS, planning graph                                     |
+|                | [`command.py`](reasoning/command.py)                                 | Pusat komando musuh (KB + planner logistik, `data/drone_domain.txt`) |
+|                | [`mdp.py`](reasoning/mdp.py)                                         | MDP, value iteration, Bayes & MEU, `--mdp-report`          |
+| `llm/`         | [`llm_client.py`](llm/llm_client.py)                                 | Klien HTTP LLM, `.env`, log `llm_log.jsonl`                |
+|                | [`llm_agents.py`](llm/llm_agents.py)                                 | Operator Drone (multi-agent) dan Agen Pelatih              |
+| `interface/`   | [`battle_ui.py`](interface/battle_ui.py)                             | `BattleController` dan `BattleHUD` (mode battle)           |
+|                | [`game.py`](interface/game.py)                                       | Kelas `Game` (mode eksplorasi)                             |
+| (akar)         | [`tank_vs_drone_simulasi_ukraina.py`](tank_vs_drone_simulasi_ukraina.py) | `main()`: titik masuk dan main loop                    |
+|                | [`train_agent.py`](train_agent.py)                                   | Training Agen Pelatih tanpa layar                          |
+| `data/`        | `kb_rules.txt`, `drone_domain.txt`                                   | Aturan KB dan skema aksi planner                           |
+| `tests/`       | [`test_llm_agents.py`](tests/test_llm_agents.py)                     | Tes offline modul LLM                                      |
+
+File runtime (`.env`, `agent_memory.md`, `llm_cache.json`, `llm_log.jsonl`) tetap di akar proyek.
 
 Ukuran tata letak (`CELL`, `PANEL_X`, `SCREEN_W`, dan lainnya) diubah `apply_layout()` saat jendela di-resize. Modul lain membacanya lewat `ui.CELL`, bukan `from ui import CELL`, agar nilai terbaru yang terbaca.
 
@@ -72,7 +79,7 @@ Deskripsi situasi yang dibaca semua agen memuat **proyeksi** untuk setiap aksi l
 
 Aturan agen: pilih aksi dengan proyeksi terbesar, karena DEFEND dan REPAIR memberi 0 damage. Spesialis Defensif dan Logistik hanya mengusulkan DEFEND atau REPAIR bila proyeksinya lebih besar dari ATTACK.
 
-Aturan ini ditambahkan karena versi awal yang hanya melihat HP drone setelah satu serangan selalu memilih DEFEND, sehingga battle berlarut-larut. Konstanta `PROMPT_VERSION` di `llm_agents.py` ikut masuk ke kunci cache, supaya keputusan lama tidak dipakai lagi setelah prompt berubah.
+Aturan ini ditambahkan karena versi awal yang hanya melihat HP drone setelah satu serangan selalu memilih DEFEND, sehingga battle berlarut-larut. Konstanta `PROMPT_VERSION` di `llm/llm_agents.py` ikut masuk ke kunci cache, supaya keputusan lama tidak dipakai lagi setelah prompt berubah.
 
 Keamanan dijaga di *harness*, bukan di prompt:
 

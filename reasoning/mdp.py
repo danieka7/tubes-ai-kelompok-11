@@ -8,11 +8,11 @@ import time
 from array import array
 from collections import deque
 
-from world import (
+from environment.world import (
     ARTILLERY, COLS, DRONE_TERRAIN_COST, generate_map, is_blocked, pick_random_start_positions,
     ROWS,
 )
-from kb import cell_name, KbTrace
+from reasoning.kb import cell_name, KbTrace
 
 
 # =============================================================================

@@ -8,7 +8,7 @@ import itertools
 import math
 import time
 
-from world import blocks_sight, COLS, DRONE_TERRAIN_COST, is_blocked_for_drone, ROWS
+from environment.world import blocks_sight, COLS, DRONE_TERRAIN_COST, is_blocked_for_drone, ROWS
 
 
 # =============================================================================

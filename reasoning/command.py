@@ -5,12 +5,12 @@ BAGIAN 14 -- PUSAT KOMANDO MUSUH: KB 3 + PLANNER LOGISTIK
 import math
 from pathlib import Path
 
-from world import ARTILLERY, CAMP, COLS, generate_map, pick_random_start_positions, ROWS
-from battle import (
+from environment.world import ARTILLERY, CAMP, COLS, generate_map, pick_random_start_positions, ROWS
+from combat.battle import (
     LOADOUT_BOM, LOADOUT_KAMIKAZE, LOADOUT_MISIL, MAX_ACTIVE_DRONES, MAX_REINFORCEMENTS,
 )
-from kb import build_kb, KB_VERDICT_STYLE, KbTrace
-from planner import (
+from reasoning.kb import build_kb, KB_VERDICT_STYLE, KbTrace
+from reasoning.planner import (
     applicable, apply, atom, ground, _is_param, missing_preconditions, plan_forward,
     plan_regression, PlanningGraph, Schema,
 )
@@ -92,7 +92,7 @@ DEFAULT_LOGISTICS_SCHEMAS = (
 
 
 # ---- 14.1 pemuat skema aksi (drone_domain.txt + fallback di kode) -----------
-PLAN_FILE = Path(__file__).with_name("drone_domain.txt")
+PLAN_FILE = Path(__file__).resolve().parent.parent / "data" / "drone_domain.txt"
 PLAN_COMMENT_PREFIX = "#"
 PLAN_OBJECT_TYPES = ("unit", "sector", "loadout", "role")    # kunci LogisticsWorld.objects
 PLAN_SECTION_KEYS = ("pre", "add", "del", "cost", "doc")

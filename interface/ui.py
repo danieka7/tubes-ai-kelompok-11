@@ -6,7 +6,7 @@ BAGIAN 7 -- OVERLAY INFERENSI (mode eksplorasi & tab Komando di battle)
 """
 import pygame
 
-from world import COLS, ROWS
+from environment.world import COLS, ROWS
 
 
 # =============================================================================
