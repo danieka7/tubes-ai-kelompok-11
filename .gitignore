@@ -1,2 +1,5 @@
 __pycache__/
 *.pyc
+.env
+llm_cache.json
+llm_log.jsonl

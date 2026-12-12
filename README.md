@@ -198,3 +198,69 @@ Satu solve value iteration butuh sekitar 10–16 ms. Solusi di-cache per (goal, 
 | `MDP_GOAL_REWARD` / `MDP_HAZARD_REWARD` | Reward goal / artileri            | +10 / −20 |
 | `WEATHER_PRIOR`           | Prior P(Normal), P(Badai)                       | 0,7 / 0,3 |
 | `REPORT_ACCURACY`         | Akurasi laporan cuaca                           | 0,8       |
+
+---
+
+## Paket 4 — LLM Agent (Materi 10) & Multi-Agent System (Materi 11)
+
+Tambahan ini memasang LLM lokal ke mode battle. Kodenya ada di [`llm_client.py`](llm_client.py) (koneksi ke server) dan [`llm_agents.py`](llm_agents.py) (agen). Integrasinya ke game ada di `BattleController` pada file utama.
+
+### Menyiapkan model
+
+1. Buka **LM Studio**, muat `Qwen3-4B-Instruct-2507-Q8_0.gguf` dengan GPU offload maksimal, lalu jalankan Local Server (Developer → Start Server, alamat `http://127.0.0.1:1234/v1`).
+2. Opsional: salin [`.env.example`](.env.example) menjadi `.env` untuk memakai server lain, misalnya Ollama, llama.cpp server, atau API cloud yang kompatibel dengan OpenAI.
+3. Jalankan game seperti biasa. Tidak ada pustaka baru yang perlu dipasang; klien LLM hanya memakai pustaka standar Python.
+
+Jika server tidak menyala, setiap giliran drone otomatis memakai Alpha-Beta, dan Tab Komando menampilkan alasannya.
+
+### Materi 11 — Operator Drone (Agent-as-a-Tool)
+
+Di mode battle, pilih **Algoritma NPC → Multi-Agent (LLM)**. Setiap kali drone non-kamikaze mendapat giliran, **Orchestrator** menjalankan *execution loop* (assemble → inferensi → branch → act → loop, maksimal 6 langkah) dengan *tool calling* native. Tool yang tersedia:
+
+| Tool              | Fungsi                                                                                              |
+| ----------------- | --------------------------------------------------------------------------------------------------- |
+| `tanya_spesialis` | Memanggil spesialis **Ofensif**, **Defensif**, atau **Logistik** (Agent-as-a-Tool). Beberapa panggilan dalam satu langkah dijalankan paralel. |
+| `simulasi_aksi`   | *Dry-run* satu aksi lewat `BattleState.apply_action` yang sama dengan Minimax: HP setelah aksi, dan HP drone bila tank menyerang balik. |
+| `putuskan`        | Keputusan akhir. Argumennya `pertimbangan` (*chain of thought*), `aksi`, dan `alasan`.              |
+
+Orchestrator memutuskan sendiri spesialis mana yang ditanya, aksi mana yang disimulasikan, dan kapan berhenti. Spesialis juga menulis `pertimbangan` sebelum mengusulkan aksi.
+
+Keamanan dijaga di *harness*, bukan di prompt:
+
+- Argumen `aksi` dibatasi enum aksi legal, lalu diperiksa ulang di Python.
+- `putuskan` ditolak bila aksinya ilegal, atau bila Operator belum mendengar satu spesialis pun.
+- **In-loop self-correction:** pesan error penolakan dikembalikan ke agen sebagai hasil tool, lalu agen memperbaiki keputusannya di langkah berikutnya. Bila agen menjawab dengan teks biasa, harness meminta keputusan berbentuk JSON schema dan tetap memverifikasinya.
+- Bila 6 langkah habis atau server mati, drone memakai Alpha-Beta.
+
+Satu ronde dijalankan di *thread* terpisah, sehingga layar tidak membeku selama operator berdiskusi. **Tab Komando** menampilkan jejak setiap langkah (tool yang dipanggil dan hasilnya, penolakan harness), pertimbangan, keputusan, jumlah langkah/koreksi, dan aksi Alpha-Beta sebagai pembanding.
+
+Di mode ini, **Tabel Eksperimen** menambahkan blok **(5)** di bagian atas. Blok itu membandingkan **agen LLM tunggal** (tool `simulasi_aksi` dan `putuskan`, tanpa spesialis) dengan **Operator Drone (4 agen)** dari state yang sama. Kolom *Dipangkas* berisi jumlah langkah dan koreksi diri. Kolom *Skor* berisi nilai Alpha-Beta untuk aksi yang dipilih LLM, sehingga kualitas keputusan LLM bisa dibandingkan langsung dengan blok (1). Jawaban per state disimpan di `llm_cache.json`, jadi menjalankan ulang eksperimen tidak memanggil model lagi.
+
+### Materi 10 — Agen Pelatih (episodic memory + reflection)
+
+Setelah battle yang memakai mode LLM selesai, **Agen Pelatih** membaca log pertempuran dan memori lama di `agent_memory.md`. Agen ini mengkritik keputusan drone, lalu menambahkan maksimal tiga pelajaran baru berbentuk aturan "Jika … maka …". Lima pelajaran terakhir dimuat sebagai **briefing** di battle berikutnya dan ikut dibaca Orchestrator.
+
+#### Training tanpa layar
+
+```
+py train_agent.py 6 1000
+```
+
+Skrip [`train_agent.py`](train_agent.py) memainkan beberapa battle otomatis. Argumen pertama adalah jumlah battle dan argumen kedua seed awal.
+
+- **Drone** dikendalikan Operator Drone.
+- **Tank** dikendalikan `skilled_policy`, yaitu pemain mahir yang sama dengan yang dipakai tuning keseimbangan. Tank memprioritaskan kamikaze dan drone dengan HP terendah, serta reparasi dan bertahan tepat waktu.
+
+Setelah setiap battle, Agen Pelatih menulis pelajaran ke `agent_memory.md`. Briefing di battle berikutnya memakai pelajaran terbaru.
+
+Seed yang sama juga dimainkan oleh drone Alpha-Beta. Skrip lalu mencetak perbandingan persentase HP tank yang berhasil dihancurkan, sebagai ukuran seberapa menantang drone LLM.
+
+### File yang dihasilkan saat game berjalan
+
+| File               | Isi                                                                  |
+| ------------------ | -------------------------------------------------------------------- |
+| `agent_memory.md`  | Memori episodik Agen Pelatih (evaluasi + pelajaran per battle)       |
+| `llm_cache.json`   | Cache keputusan Operator Drone dan agen tunggal per state              |
+| `llm_log.jsonl`    | Log tiap panggilan LLM: agen, model, latensi, token, jawaban, error  |
+
+Tes offline (tanpa server): `py -m unittest test_llm_agents`.

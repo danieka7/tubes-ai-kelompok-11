@@ -17,6 +17,7 @@ import math
 import random
 import re
 import sys
+import threading
 import time
 from array import array
 from collections import deque
@@ -25,6 +26,9 @@ from functools import lru_cache
 from pathlib import Path
 
 import pygame
+
+import llm_agents                   # Paket 4: Operator Drone (multi-agent) + Agen Pelatih
+from llm_client import LLMError
 
 
 # #############################################################################
@@ -1054,6 +1058,7 @@ MODE_ALPHABETA = "alphabeta"
 MODE_EXPECTIMAX = "expectimax"
 MODE_HILL = "hillclimb"
 MODE_ANNEAL = "anneal"
+MODE_LLM = "llm"                # Operator Drone multi-agent LLM (llm_agents.py)
 LOCAL_MODES = (MODE_HILL, MODE_ANNEAL)
 
 
@@ -4526,7 +4531,7 @@ def _tree_assign_positions(node, vis_depth, node_w, gap, leaf_counter,
 
 MODE_LABELS = {
     MODE_MINIMAX: "Minimax", MODE_ALPHABETA: "Alpha-Beta", MODE_EXPECTIMAX: "Expectimax",
-    MODE_HILL: "Hill Climbing", MODE_ANNEAL: "Simulated Annealing",
+    MODE_HILL: "Hill Climbing", MODE_ANNEAL: "Simulated Annealing", MODE_LLM: "Multi-Agent (LLM)",
 }
 KIND_LABELS = {"terminal": "terminal (utility)", "cutoff": "cutoff (evaluasi)", "internal": "internal"}
 
@@ -4816,6 +4821,71 @@ def _make_option_row(x, y, width, items, height=26, gap=6, cols=None):
     return buttons, cur_y
 
 
+def damage_race(state, first):
+    """Proyeksi untuk agen LLM: drone melakukan `first`, lalu tiap ronde tank menyerang
+    drone ini dan drone membalas: REPAIR bila serangan tank berikutnya akan
+    menghancurkannya dan kit masih ada, selain itu ATTACK. Berhenti bila salah satu hancur.
+
+    Returns (total damage ke tank, jumlah ronde, tank hancur?). Asumsi terburuk bagi
+    drone: tank selalu menargetkan drone ini dan tidak reparasi."""
+    s, rounds = state.apply_action(first), 1
+    while not s.is_terminal() and rounds < 60:
+        s = s.apply_action(ACT_ATTACK)          # giliran tank
+        if s.is_terminal():
+            break
+        doomed = s.npcHP <= ATTACK_DAMAGE and s.npcRepairKits > 0 and not s.npcSpec.suicide
+        s, rounds = s.apply_action(ACT_REPAIR if doomed else ACT_ATTACK), rounds + 1
+    return state.playerHP - max(0.0, s.playerHP), rounds, s.playerHP <= 0
+
+
+def battle_situation(state, drones_alive):
+    """Duel 1-lawan-1 -> dict polos untuk agen LLM (dibaca llm_agents.describe).
+
+    Nomor ronde sengaja tidak dimasukkan supaya state yang sama di ronde lain
+    tetap kena cache Operator Drone."""
+    spec = state.npcSpec
+    return {
+        "loadout": spec.name, "drone_hp": round(state.npcHP, 1), "drone_max_hp": spec.max_hp,
+        "drone_kits": state.npcRepairKits, "drone_damage": spec.damage, "drone_pierce": spec.pierce,
+        "drone_defending": state.npcDefending,
+        "tank_hp": round(state.playerHP, 1), "tank_max_hp": state.playerMaxHP,
+        "tank_kits": state.playerRepairKits, "tank_defending": state.playerDefending,
+        "tank_damage": ATTACK_DAMAGE, "defend_reduction": DEFEND_REDUCTION,
+        "repair_heal": REPAIR_HEAL_AMOUNT, "drones_alive": drones_alive,
+        "legal": state.legal_actions(),
+        "proyeksi": {a: [round(d, 1), r] for a in state.legal_actions() for d, r, _ in [damage_race(state, a)]},
+    }
+
+
+def battle_simulator(state):
+    """Tool `simulasi_aksi` untuk agen LLM: dry-run satu aksi drone dari duel `state`.
+
+    Memakai apply_action() yang sama dengan Minimax (state tidak dimutasi), lalu
+    proyeksi damage_race(): berapa total damage drone ini ke tank sebelum hancur, dan
+    nilai Alpha-Beta aksi itu (komputasi presisi sebagai tool, Materi 10)."""
+    minimax = MinimaxAgent()
+    best = minimax.choose_action(state, build_tree=False)
+    scores = dict(minimax.root_action_scores)
+
+    def simulate(aksi):
+        after = state.apply_action(aksi)
+        text = (f"Setelah {aksi}: HP drone {max(0, after.npcHP):.0f}/{state.npcSpec.max_hp}, "
+                f"kit drone {after.npcRepairKits}, HP tank {max(0, after.playerHP):.0f}/{state.playerMaxHP} "
+                f"(damage ke tank sekarang: {state.playerHP - max(0, after.playerHP):.0f}).")
+        if after.playerHP <= 0:
+            return text + " Tank HANCUR, drone menang."
+        if after.npcHP <= 0:
+            return text + " Drone ikut hancur."
+        total, rounds, tank_dead = damage_race(state, aksi)
+        return text + (f" Proyeksi bila setelah ini drone ATTACK (REPAIR saat nyaris hancur) dan tank terus "
+                       f"menyerang drone ini: "
+                       f"total damage ke tank {total:.0f} dalam {rounds} ronde"
+                       + (", tank HANCUR." if tank_dead else ", lalu drone hancur.")
+                       + f" Nilai Alpha-Beta aksi ini: {scores[aksi]:.0f} (lebih tinggi lebih baik bagi drone; "
+                       f"terbaik menurut Alpha-Beta: {best}).")
+    return simulate
+
+
 class BattleController:
     """Mesin giliran mode battle:
     input player (lewat tombol) -> apply -> cek terminal ->
@@ -4864,6 +4934,19 @@ class BattleController:
         # menguji skenario tertentu (mis. HP kritis, kit reparasi habis)
         # tanpa harus memainkannya sampai ke sana secara manual.
         self.dev_mode = False
+
+        # Paket 4 (LLM): ronde mode Multi-Agent dijalankan di thread terpisah
+        # supaya layar tidak membeku selama Operator Drone berdiskusi.
+        self.council = llm_agents.OperatorDrone()
+        self.briefing = llm_agents.load_briefing()
+        self.council_lines = []     # transkrip operator ronde terakhir: [(gaya, teks), ...]
+        self.trace = []             # log battle lengkap untuk Agen Pelatih
+        self._round_notes = []
+        self.llm_used = False
+        self.coach_result = None    # None | {"status": "running"|"done"|"error", ...}
+        self.busy = False
+        self._fresh_transcript = False
+        self._round_results = []    # [(encounter, baris log)] hasil worker thread
 
         self._build_buttons()
 
@@ -4970,6 +5053,7 @@ class BattleController:
             ("Minimax", lambda: self.set_mode(MODE_MINIMAX)),
             ("Alpha-Beta", lambda: self.set_mode(MODE_ALPHABETA)),
             ("Expectimax", lambda: self.set_mode(MODE_EXPECTIMAX)),
+            ("Multi-Agent (LLM)", lambda: self.set_mode(MODE_LLM)),
         ], cols=3)
         y += ROW_GROUP_GAP
 
@@ -5034,6 +5118,8 @@ class BattleController:
         self.row_view[0].label = "Konvergensi" if self.is_local_mode() else "Pohon Pencarian"
 
     def set_mode(self, mode):
+        if mode == MODE_LLM and self.mode != MODE_LLM:
+            self._log(f"Operator Drone LLM aktif. Briefing: {len(self.briefing)} pelajaran (Tab Komando).")
         self.mode = mode
         self._sync_view_labels()
 
@@ -5064,7 +5150,7 @@ class BattleController:
         self.dev_mode = not self.dev_mode
 
     def dev_adjust_hp(self, owner, delta):
-        if not self.dev_mode or self.result_text is not None:
+        if not self.dev_mode or self.result_text is not None or self.busy:
             return
         if owner == PLAYER:
             self.enc.tank_hp = max(0, min(self.enc.tank_max_hp, self.enc.tank_hp + delta))
@@ -5077,7 +5163,7 @@ class BattleController:
             self._finish()
 
     def dev_adjust_kit(self, owner, delta):
-        if not self.dev_mode or self.result_text is not None:
+        if not self.dev_mode or self.result_text is not None or self.busy:
             return
         if owner == PLAYER:
             self.enc.tank_repair_kits = max(0, min(9, self.enc.tank_repair_kits + delta))
@@ -5125,15 +5211,64 @@ class BattleController:
 
     def _choose_drone_action(self, state):
         """Chooser untuk Encounter: jalankan agen terpilih & catat untuk panel debug."""
-        action = self._run_selected_agent(state)
+        action = self._choose_llm_action(state) if self.mode == MODE_LLM else self._run_selected_agent(state)
         self.last_npc_action = action
         return action
+
+    def _choose_llm_action(self, state):
+        """Operator Drone memutuskan; Alpha-Beta selalu dihitung sebagai pembanding & fallback."""
+        baseline = self.agent.choose_action(
+            state, depth=self.depth, mode=MODE_ALPHABETA, eval_fn=EVAL_FUNCTIONS[self.eval_key][0],
+            action_order=ACTION_ORDERS[self.order_key][0],
+        )
+        self.llm_used = True
+        if self._fresh_transcript:  # transkrip ronde lalu tetap tampil sampai ada keputusan baru
+            self.council_lines = []
+            self._fresh_transcript = False
+        header = (f"{state.npcSpec.name} (HP {state.npcHP:.0f}/{state.npcSpec.max_hp}, "
+                  f"kit {state.npcRepairKits}) -- ronde {state.turnIndex}")
+        try:
+            rec = self.council.decide(battle_situation(state, len(self.enc.alive_drones())), self.briefing,
+                                      battle_simulator(state))
+        except LLMError as e:
+            self.council_lines += [("hdr", header), ("warn", f"   LLM gagal: {e}"),
+                                   ("warn", f"   Fallback Alpha-Beta: {ACTION_LABELS[baseline]}")]
+            self._round_notes.append(f"   (LLM gagal, {state.npcSpec.name} memakai Alpha-Beta)")
+            return baseline
+        self.council_lines += llm_agents.format_decision(header, rec, baseline)
+        fixes = f", {rec['koreksi']} koreksi" if rec.get("koreksi") else ""
+        self._round_notes.append(f"   alasan operator ({state.npcSpec.name}{fixes}): {rec['alasan']}")
+        return rec["aksi"]
 
     def player_act(self, action):
         target_id = self.selected_target().drone_id
         self.awaiting_player = False
-        for line in self.enc.play_round(action, target_id, self._choose_drone_action):
+        self._round_notes = []
+        if self.mode != MODE_LLM:
+            self._apply_round(self.enc.play_round(action, target_id, self._choose_drone_action))
+            return
+        # Mode LLM: satu ronde bisa makan beberapa detik -> jalankan di worker thread,
+        # hasilnya diambil update() tiap frame.
+        self.busy = True
+        self._fresh_transcript = True
+        enc = self.enc
+
+        def work():
+            try:
+                lines = enc.play_round(action, target_id, self._choose_drone_action)
+            except Exception as e:  # jangan sampai battle macet menunggu thread yang mati
+                lines = [f"Error ronde: {e}"]
+            self._round_results.append((enc, lines))
+
+        threading.Thread(target=work, daemon=True).start()
+
+    def _apply_round(self, lines):
+        round_no = len([t for t in self.trace if t.startswith("Ronde ")]) + 1
+        self.trace.append(f"Ronde {round_no}:")
+        for line in lines:
             self._log(line)
+            self.trace.append("   " + line)
+        self.trace += self._round_notes
         self.cmd_scroll = 0
         if self.enc.is_over():
             self._finish()
@@ -5152,11 +5287,61 @@ class BattleController:
             self.result_text = "PLAYER MENANG -- semua drone dilumpuhkan!"
             self.player_wins += 1
         self._log(self.result_text)
+        if self.llm_used:
+            self._start_coach()
+
+    def _start_coach(self):
+        """Agen Pelatih (Materi 10) merefleksikan battle ini di background thread."""
+        enc = self.enc
+        outcome = (f"Drone {'MENANG' if enc.winner() == NPC else 'KALAH'} setelah {enc.round_no} ronde "
+                   f"(HP tank tersisa {max(0, enc.tank_hp):.0f}/{enc.tank_max_hp})")
+        trace = self.trace + [self.result_text]
+        self.coach_result = {"status": "running"}
+        self._log("Agen Pelatih mengevaluasi battle (Tab Komando).")
+
+        def work():
+            try:
+                res = llm_agents.run_coach(trace, outcome)
+            except (LLMError, OSError) as e:
+                self.coach_result = {"status": "error", "error": str(e)}
+                return
+            self.briefing = llm_agents.load_briefing()
+            self.coach_result = dict(res, status="done")
+
+        threading.Thread(target=work, daemon=True).start()
+
+    def llm_view_lines(self):
+        """Bagian LLM di Tab Komando: briefing, transkrip operator, hasil Pelatih."""
+        lines = [("hdr", "OPERATOR DRONE -- Orchestrator (execution loop + tools) + spesialis Ofensif/Defensif/Logistik")]
+        if self.briefing:
+            lines.append(("dim", f"Briefing dari agent_memory.md ({len(self.briefing)} pelajaran terakhir):"))
+            lines += [("normal", f"   - {b}") for b in self.briefing]
+        else:
+            lines.append(("dim", "Belum ada briefing; Agen Pelatih menulisnya setelah battle mode LLM selesai."))
+        if self.busy:
+            lines.append(("warn", "Operator sedang berdiskusi..."))
+        lines += self.council_lines or [("dim", "Belum ada keputusan operator. Mainkan satu ronde dulu.")]
+        coach = self.coach_result
+        if coach:
+            lines.append(("hdr", "AGEN PELATIH -- refleksi pasca-battle (episodic memory)"))
+            if coach["status"] == "running":
+                lines.append(("warn", "Pelatih sedang membaca log battle..."))
+            elif coach["status"] == "error":
+                lines.append(("bad", f"Pelatih gagal: {coach['error']}"))
+            else:
+                lines.append(("normal", f"Evaluasi: {coach['evaluasi']}"))
+                lines += [("good", f"Pelajaran baru: {p}") for p in coach["pelajaran"]]
+                lines.append(("dim", f"Disimpan ke agent_memory.md ({coach['tokens']} token); "
+                                     "dibacakan sebagai briefing di battle berikutnya."))
+        return lines
 
     def update(self, now_ms):
-        """Tidak ada lagi timer otomatis di mode battle. Method ini
-        dipertahankan (kosong) karena Game.update() masih memanggilnya."""
-        pass
+        """Ambil hasil ronde dari worker thread mode LLM (bila sudah selesai)."""
+        while self._round_results:
+            enc, lines = self._round_results.pop(0)
+            if enc is self.enc:   # abaikan hasil ronde dari battle yang sudah di-restart
+                self.busy = False
+                self._apply_round(lines)
 
     def restart_battle(self):
         """Ulangi pertarungan dari awal (HP & kit reparasi penuh, giliran
@@ -5175,6 +5360,10 @@ class BattleController:
         self.last_npc_action = None
         self.experiment_rows = []
         self.experiment_note = ""
+        self.busy = False
+        self.council_lines = []
+        self.trace = []
+        self.llm_used = False
         self.log = [f"Ronde {self.round_no} dimulai! Pilih aksi lewat tombol di bawah."]
 
     def on_return_to_explore(self):
@@ -5216,6 +5405,9 @@ class BattleController:
     # ------------------------------------------------------------------
     def on_run_experiment(self):
         """Jalankan eksperimen sesuai keluarga algoritma NPC yang sedang dipilih."""
+        if self.busy or not self.enc.alive_drones():
+            self._log("Eksperimen butuh state battle yang aktif (tunggu operator / battle belum selesai).")
+            return
         if self.is_local_mode():
             self._run_local_experiment()
         else:
@@ -5296,7 +5488,9 @@ class BattleController:
                 ),
             }
 
-        cm, ce, co, cd = self.mode, self.eval_key, self.order_key, self.depth
+        # Mode LLM: blok (2)-(4) memakai Alpha-Beta sebagai baseline, LLM diadu di blok (5).
+        cm = MODE_ALPHABETA if self.mode == MODE_LLM else self.mode
+        ce, co, cd = self.eval_key, self.order_key, self.depth
         rows = []
 
         rows.append((f"(1) Algoritma pencarian -- eval={EVAL_FUNCTIONS[ce][1]}, depth={cd}", None))
@@ -5343,7 +5537,46 @@ class BattleController:
             f"(4) Dengan {mlabel}, semakin dalam depth, node & waktu makin naik cepat (branching <=3), "
             "tapi keputusan biasanya menstabil setelah depth tertentu."
         )
+        if self.mode == MODE_LLM:
+            self._add_llm_experiment(rows, base, ce, co, cd)
         self.view = "experiment"
+
+    def _add_llm_experiment(self, rows, base, eval_key, order_key, depth):
+        """Blok (5): agen LLM tunggal vs Operator Drone dari state yang sama.
+
+        Skor = nilai Alpha-Beta untuk aksi yang dipilih LLM, jadi kualitas keputusan
+        LLM bisa dibandingkan langsung dengan skor terbaik di blok (1). Panggilan
+        LLM butuh beberapa detik, jadi barisnya diisi dari worker thread."""
+        judge = MinimaxAgent()
+        judge.choose_action(base, depth=depth, mode=MODE_ALPHABETA, eval_fn=EVAL_FUNCTIONS[eval_key][0],
+                            action_order=ACTION_ORDERS[order_key][0], build_tree=False)
+        scores = dict(judge.root_action_scores)
+        pending = {"action_label": "menunggu", "score": 0.0, "ms": 0.0, "extra": ("-", "-", "-")}
+        # Ditaruh paling atas supaya tidak terpotong batas tinggi tabel.
+        rows[0:0] = [("(5) LLM vs Alpha-Beta -- Skor = nilai Alpha-Beta aksi pilihan LLM", None),
+                     ("Agen tunggal + tools", pending), ("Operator Drone (4 agen)", pending)]
+        start = 1
+        self.experiment_note += (
+            " (5) Baris LLM: kolom Node = jumlah panggilan LLM, Terminal/Cutoff = token, Dipangkas = "
+            "langkah execution loop / koreksi diri, atau 'cache' bila diambil dari llm_cache.json.")
+        situasi = battle_situation(base, len(self.enc.alive_drones()))
+        simulate = battle_simulator(base)
+        briefing = list(self.briefing)
+
+        def work():
+            for offset, decide in enumerate((self.council.decide_single, self.council.decide)):
+                try:
+                    rec = decide(situasi, briefing, simulate)
+                    loop = "cache" if rec["cached"] else f"{rec['langkah']} lk/{rec['koreksi']} kor"
+                    res = {"action_label": ACTION_LABELS[rec["aksi"]], "score": scores.get(rec["aksi"], 0.0),
+                           "ms": rec["ms"], "extra": (f"{rec['calls']} pgl", f"{rec['tokens']} tok", loop)}
+                except LLMError as e:
+                    res = dict(pending, action_label="gagal")
+                    if self.experiment_rows is rows:
+                        self.experiment_note += f" LLM gagal: {e}"
+                rows[start + offset] = (rows[start + offset][0], res)
+
+        threading.Thread(target=work, daemon=True).start()
 
 
 class BattleHUD:
@@ -5388,7 +5621,8 @@ class BattleHUD:
         Baris yang dipilih (target serangan tank) diberi garis tepi aksen."""
         font_small = fonts["small"]
         alive = controller.enc.alive_drones()
-        selected_id = None if controller.result_text else controller.selected_target().drone_id
+        # alive bisa kosong sesaat: ronde mode LLM berjalan di thread, result_text menyusul.
+        selected_id = None if controller.result_text or not alive else controller.selected_target().drone_id
         header = font_small.render(f"Drone hidup: {len(alive)} (klik untuk menargetkan)", True, COLORS["text_dim"])
         screen.blit(header, (controller.left_x, controller.area.y + ROSTER_TOP - 16))
         for index, drone in enumerate(alive):
@@ -5420,7 +5654,7 @@ class BattleHUD:
         pygame.draw.rect(screen, COLORS["panel"], area, border_radius=12)
         pygame.draw.rect(screen, COLORS["panel_border"], area, width=1, border_radius=12)
 
-        title = font_title.render("MODE BATTLE -- Local Search (Hill Climbing / SA) + Adversarial Search", True, COLORS["text_cream"])
+        title = font_title.render("MODE BATTLE -- Local Search (Hill Climbing / SA) + Adversarial Search + Multi-Agent LLM", True, COLORS["text_cream"])
         screen.blit(title, (area.x + 20, area.y + 12))
 
         enc = controller.enc
@@ -5445,7 +5679,8 @@ class BattleHUD:
         elif controller.awaiting_player:
             txt = font_ui_bold.render("Giliranmu -- pilih target & aksi:", True, COLORS["text_cream"])
         else:
-            txt = font_ui_bold.render("Drone berpikir...", True, COLORS["text_dim"])
+            thinking = "Operator Drone LLM berdiskusi..." if controller.busy else "Drone berpikir..."
+            txt = font_ui_bold.render(thinking, True, COLORS["text_dim"])
         screen.blit(txt, (left_x, turn_y))
 
         score = font_small.render(
@@ -5476,8 +5711,9 @@ class BattleHUD:
             controller.btn_attack.enabled = can_act
             controller.btn_defend.enabled = can_act
             controller.btn_repair.enabled = can_act and enc.tank_repair_kits > 0
-            target = controller.selected_target()
-            controller.btn_attack.label = f"[Serang #{target.drone_id} {target.loadout.name}]"
+            if enc.alive_drones():
+                target = controller.selected_target()
+                controller.btn_attack.label = f"[Serang #{target.drone_id} {target.loadout.name}]"
             for btn in controller.player_buttons:
                 btn.primary = False
                 btn.draw(screen, font_ui_bold)
@@ -5578,6 +5814,8 @@ class BattleHUD:
             return header, agent, counts
         agent = controller.agent
         header = f"[Debug] {controller.mode}  eval={eval_label}  depth={controller.depth}"
+        if controller.mode == MODE_LLM:
+            header = f"[Debug] Operator LLM | skor = Alpha-Beta depth={controller.depth} | <- = pilihan Operator"
         counts = (
             f"Node diekspansi: {agent.nodes_expanded}   Terminal: {agent.terminal_count}   "
             f"Cutoff: {agent.cutoff_count}   Dipangkas: {agent.pruned_count}"
@@ -5619,6 +5857,9 @@ class BattleHUD:
         if command:
             view.add("dim", "Stok komando: " + ", ".join(f"{k}={v}" for k, v in command.stock.items())
                      + f"  |  bantuan terkirim: {controller.enc.reinforcement_count}")
+        if controller.mode == MODE_LLM or controller.coach_result:
+            view.lines += controller.llm_view_lines()
+            view.add("hdr", "KOMANDO MUSUH -- KB + planner bantuan")
         if last:
             view.lines += last.lines
         else:
@@ -5704,6 +5945,7 @@ def _btn_matches_mode(btn, mode):
     return {
         "Hill Climbing": MODE_HILL, "Simulated Annealing": MODE_ANNEAL,
         "Minimax": MODE_MINIMAX, "Alpha-Beta": MODE_ALPHABETA, "Expectimax": MODE_EXPECTIMAX,
+        "Multi-Agent (LLM)": MODE_LLM,
     }.get(btn.label) == mode
 
 
