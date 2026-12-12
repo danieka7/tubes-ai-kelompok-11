@@ -29,6 +29,7 @@ import pygame
 
 import llm_agents                   # Paket 4: Operator Drone (multi-agent) + Agen Pelatih
 from llm_client import LLMError
+import ui
 from world import (
     ARTILLERY, BRIDGE, CAMP, COLS, DRONE_TERRAIN_COST, format_map_debug_lines, generate_map,
     is_blocked, MAP_DEBUG_LINE_H, pick_random_start_positions, RIVER, ROCK, ROWS, RUIN, TREE,
@@ -37,295 +38,12 @@ from pathfinding import (
     can_detect_tank, find_nearest_search_index, generate_search_pattern, has_line_of_sight,
     neighbors, search, SearchResult,
 )
-
-
-# #############################################################################
-# MODUL ui.py
-# #############################################################################
-# =============================================================================
-# BAGIAN 5 -- WARNA & KONSTANTA TAMPILAN
-# =============================================================================
-COLORS = {
-    "bg_deep": (26, 36, 22),
-    "panel": (36, 50, 30),
-    "panel_border": (84, 104, 66),
-    "text_cream": (220, 234, 196),
-    "text_dim": (160, 182, 128),
-    "accent": (163, 199, 98),
-    "accent_hover": (200, 230, 140),
-
-    "dirt": (138, 122, 84),
-    "dirt_alt": (127, 111, 75),
-    "tree_canopy": (75, 90, 46),
-    "tree_trunk": (74, 54, 35),
-    "rock": (110, 106, 98),
-    "rock_dark": (84, 81, 74),
-    "river": (74, 102, 112),
-    "river_alt": (82, 112, 129),
-    "bridge": (122, 91, 58),
-    "artillery_body": (62, 65, 54),
-    "artillery_barrel": (42, 44, 36),
-    "camp_tent": (140, 122, 78),
-    "camp_tent_dark": (110, 95, 60),
-    "ruin_wall": (122, 117, 106),
-    "ruin_crack": (78, 74, 66),
-
-    "tank": (92, 107, 60),
-    "tank_dark": (64, 73, 42),
-    "drone": (193, 68, 58),
-    "drone_dark": (140, 46, 39),
-    "drone_b": (150, 110, 200),
-    "drone_b_dark": (104, 74, 146),
-    "path": (240, 212, 139),
-    "danger": (193, 68, 58),
-
-    "search_active": (110, 168, 254),
-    "search_trail": (94, 181, 199),
-    "vision_ring": (224, 134, 43),
-
-    "investigate_path": (217, 164, 65),
-    "lkp_marker": (240, 160, 75),
-
-    "scan_wave_near": (143, 217, 232),
-    "scan_wave_far": (91, 63, 160),
-    "scan_frontier": (224, 134, 43),
-
-    "cost_label": (245, 240, 224),
-    "cost_label_blocked": (240, 160, 75),
-}
-
-SCAN_REVEAL_PER_TICK = 2
-SCAN_TICK_MS = 45
-SCAN_PATH_PAUSE_MS = 550
-INTRO_MOVE_TICK_MS = 320
-AUTO_CHASE_TICK_MS = 450
-
-CELL = 30
-BOARD_X, BOARD_Y = 20, 56
-BOARD_W, BOARD_H = COLS * CELL, ROWS * CELL
-
-PANEL_X = BOARD_X + BOARD_W + 24
-PANEL_Y = 20
-PANEL_W = 320
-
-LEGEND_Y = BOARD_Y + BOARD_H + 12
-STATUS_Y = LEGEND_Y + 190
-
-SCREEN_W = PANEL_X + PANEL_W + 20
-SCREEN_H = max(STATUS_Y + 60, PANEL_Y + 840)
-
-# Mode battle memakai layar penuh (board+panel eksplorasi digantikan sepenuhnya
-# oleh HUD battle: HP/log/tombol aksi di kiri, panel kontrol algoritma +
-# pohon pencarian / tabel eksperimen di kanan).
-BATTLE_AREA_MARGIN = 20
-
-# Ukuran desain awal dipakai sebagai batas minimum jendela, supaya UI
-# tidak pernah lebih sempit dari yang dirancang (kalau lebih sempit,
-# tombol dan teks akan bertumpuk).
-MIN_SCREEN_W = SCREEN_W
-MIN_SCREEN_H = SCREEN_H
-BASE_CELL = 30          # ukuran petak minimum (= nilai CELL awal)
-PANEL_MIN_W = 320       # lebar panel kanan minimum
-LEGEND_BLOCK_H = 190    # tinggi ruang legenda di bawah papan
-STATUS_BLOCK_H = 60     # tinggi ruang kotak status di bawah legenda
-
-
-def apply_layout(win_w, win_h):
-    """Hitung ulang semua konstanta tata letak mode eksplorasi
-    berdasarkan ukuran jendela (win_w x win_h).
-
-    Aturannya:
-      - Papan dibesarkan dengan menaikkan CELL, dibatasi oleh tinggi DAN
-        lebar jendela (dipilih yang lebih kecil) supaya tidak ada yang
-        keluar layar.
-      - Sisa lebar diberikan ke panel kanan, jadi panel ikut melebar.
-    """
-    # Variabel-variabel ini global karena dibaca oleh banyak fungsi gambar.
-    global CELL, BOARD_W, BOARD_H, PANEL_X, PANEL_W
-    global LEGEND_Y, STATUS_Y, SCREEN_W, SCREEN_H
-
-    # Jendela tidak boleh lebih kecil dari ukuran desain awal.
-    SCREEN_W = max(MIN_SCREEN_W, win_w)
-    SCREEN_H = max(MIN_SCREEN_H, win_h)
-
-    # Petak terbesar yang masih muat secara vertikal
-    # (papan + legenda + status harus muat di tinggi jendela).
-    cell_by_h = (SCREEN_H - BOARD_Y - 12 - LEGEND_BLOCK_H - STATUS_BLOCK_H) // ROWS
-    # Petak terbesar yang masih muat secara horizontal
-    # (papan + jarak 24 + panel minimum + margin kanan 20).
-    cell_by_w = (SCREEN_W - BOARD_X - 24 - PANEL_MIN_W - 20) // COLS
-
-    # Ambil yang lebih kecil, tetapi tidak boleh di bawah ukuran dasar.
-    CELL = max(BASE_CELL, min(cell_by_h, cell_by_w))
-
-    BOARD_W, BOARD_H = COLS * CELL, ROWS * CELL
-
-    # Panel menempati seluruh sisa lebar di kanan papan.
-    PANEL_X = BOARD_X + BOARD_W + 24
-    PANEL_W = SCREEN_W - PANEL_X - 20
-
-    LEGEND_Y = BOARD_Y + BOARD_H + 12
-    STATUS_Y = LEGEND_Y + LEGEND_BLOCK_H
-
-
-def lerp_color(c_near, c_far, t):
-    t = max(0.0, min(1.0, t))
-    return tuple(int(a + (b - a) * t) for a, b in zip(c_near, c_far))
-
-
-LEGEND_ITEMS = [
-    ("tank", "Tank (pemain)"),
-    ("drone", "Drone A (merah) -- pengejar"),
-    ("drone_b", "Drone B (ungu) -- pengejar kedua"),
-    ("tree_canopy", "Pohon -- tank terhalang, drone lewat (biaya 4)"),
-    ("rock", "Bebatuan -- tank terhalang, drone lewat (biaya 2)"),
-    ("river", "Sungai -- tank terhalang, drone lewat (biaya 2)"),
-    ("bridge", "Jembatan (biaya 1, tank & drone)"),
-    ("artillery_body", "Artileri anti-udara -- terhalang tank & drone"),
-    ("camp_tent", "Kamp tentara -- tank terhalang, drone lewat (biaya 6)"),
-    ("ruin_wall", "Bangunan runtuh -- tank terhalang, drone lewat (biaya 2)"),
-    ("path", "Jalur kejar (tahu posisi tank)"),
-    ("scan_wave_near", "Tersisir -- biaya rendah (dekat)"),
-    ("scan_wave_far", "Tersisir -- biaya tinggi (jauh)"),
-    ("scan_frontier", "Ujung gelombang saat ini"),
-    ("search_active", "Jalur pencarian (belum tahu)"),
-    ("search_trail", "Jejak area tersisir"),
-    ("investigate_path", "Jalur menuju posisi terakhir"),
-    ("lkp_marker", "Penanda posisi terakhir tank"),
-]
-
-
-# =============================================================================
-# BAGIAN 6 -- WIDGET UI SEDERHANA (tombol, teks terbungkus, panah)
-# =============================================================================
-MDP_HEAT_LOW = (176, 64, 52)      # V(s) terendah
-MDP_HEAT_HIGH = (96, 204, 112)     # V(s) tertinggi
-
-
-def draw_arrow(surface, color, center, direction, length):
-    """Panah dari `center` menunjuk `direction` = (dx, dy) satuan; panjang total = 2 x length."""
-    cx, cy = center
-    ux, uy = direction
-    tip = (cx + ux * length, cy + uy * length)
-    tail = (cx - ux * length, cy - uy * length)
-    base = (tip[0] - ux * length * 0.7, tip[1] - uy * length * 0.7)
-    wing = length * 0.45
-    pygame.draw.line(surface, color, tail, base, 2)
-    pygame.draw.polygon(surface, color, (tip, (base[0] - uy * wing, base[1] + ux * wing),
-                                         (base[0] + uy * wing, base[1] - ux * wing)))
-
-
-class Button:
-    def __init__(self, rect, label, on_click, primary=False, enabled=True):
-        self.rect = pygame.Rect(rect)
-        self.label = label
-        self.on_click = on_click
-        self.primary = primary
-        self.enabled = enabled
-
-    def draw(self, screen, font):
-        if not self.enabled:
-            bg = (50, 68, 42)
-            fg = COLORS["text_dim"]
-        elif self.primary:
-            bg = COLORS["accent"]
-            fg = (24, 34, 20)
-        else:
-            bg = (50, 68, 42)
-            fg = COLORS["text_cream"]
-        pygame.draw.rect(screen, bg, self.rect, border_radius=7)
-        pygame.draw.rect(screen, COLORS["panel_border"], self.rect, width=1, border_radius=7)
-        txt = font.render(self.label, True, fg)
-        screen.blit(txt, txt.get_rect(center=self.rect.center))
-
-    def handle_click(self, pos):
-        if self.enabled and self.rect.collidepoint(pos):
-            self.on_click()
-            return True
-        return False
-
-
-def wrap_text(text, font, max_width):
-    words = text.split(" ")
-    lines = []
-    cur = ""
-    for w in words:
-        trial = (cur + " " + w).strip()
-        if font.size(trial)[0] <= max_width:
-            cur = trial
-        else:
-            if cur:
-                lines.append(cur)
-            cur = w
-    if cur:
-        lines.append(cur)
-    return lines
-
-
-
-
-# =============================================================================
-# BAGIAN 7 -- OVERLAY INFERENSI (mode eksplorasi & tab Komando di battle)
-# =============================================================================
-OVERLAY_LINE_H = 14
-OVERLAY_COLORS = {
-    "hdr": (200, 230, 140), "good": (150, 220, 120), "bad": (226, 100, 90),
-    "warn": (240, 170, 80), "dim": (160, 182, 128), "normal": (220, 234, 196),
-}
-
-
-def overlay_wrapped_lines(trace, font, width):
-    rows = []
-    for style, text in trace.lines:
-        # wrap_text membuang spasi depan; simpan indentasi supaya hierarki baris tetap terlihat
-        lead = " " * (len(text) - len(text.lstrip(" ")))
-        cont = lead + "  "      # baris lanjutan sedikit menjorok dari baris induknya
-        parts = wrap_text(text.strip(), font, width - font.size(cont)[0])
-        for idx, part in enumerate(parts or [""]):
-            rows.append((style, (cont if idx else lead) + part))
-    return rows
-
-
-_OVERLAY_VEILS = {}     # ukuran -> surface selubung transparan (dibuat sekali)
-
-
-def draw_kb_overlay(screen, fonts, trace, rect, scroll, translucent=True, with_close=True):
-    """Gambar panel inferensi di `rect`. Return (close_rect | None, max_scroll)."""
-    font_small = fonts.get("overlay", fonts["small"])
-    font_bold = fonts.get("overlay_bold", fonts["ui_bold"])
-    line_h = max(OVERLAY_LINE_H, font_small.get_linesize() + 1)
-    if translucent:
-        veil = _OVERLAY_VEILS.get(rect.size)
-        if veil is None:
-            veil = _OVERLAY_VEILS[rect.size] = pygame.Surface(rect.size, pygame.SRCALPHA)
-            veil.fill((12, 20, 10, 238))
-        screen.blit(veil, rect.topleft)
-    else:
-        pygame.draw.rect(screen, (20, 29, 17), rect, border_radius=6)
-    pygame.draw.rect(screen, COLORS["accent"], rect, width=2, border_radius=6)
-
-    screen.blit(font_bold.render(trace.title, True, COLORS["accent_hover"]), (rect.x + 10, rect.y + 7))
-    close_rect = None
-    if with_close:
-        close_rect = pygame.Rect(rect.right - 84, rect.y + 5, 76, 24)
-        pygame.draw.rect(screen, (70, 40, 36), close_rect, border_radius=5)
-        label = font_small.render("Tutup X", True, COLORS["text_cream"])
-        screen.blit(label, label.get_rect(center=close_rect.center))
-
-    rows = overlay_wrapped_lines(trace, font_small, rect.w - 28)
-    top = rect.y + 10 + font_bold.get_linesize() + 6
-    visible = max(1, (rect.bottom - 8 - top) // line_h)
-    if len(rows) > visible:     # sisakan satu baris di bawah untuk petunjuk gulir
-        visible = max(1, visible - 1)
-    max_scroll = max(0, len(rows) - visible)
-    scroll = max(0, min(scroll, max_scroll))
-    for i, (style, text) in enumerate(rows[scroll:scroll + visible]):
-        screen.blit(font_small.render(text, True, OVERLAY_COLORS[style]), (rect.x + 12, top + i * line_h))
-    if max_scroll:
-        hint = font_small.render(f"gulir: roda mouse ({scroll + 1}-{min(len(rows), scroll + visible)}/{len(rows)})",
-                                 True, COLORS["text_dim"])
-        screen.blit(hint, (rect.right - 12 - hint.get_width(), rect.bottom - 6 - line_h))
-    return close_rect, max_scroll
+from ui import (
+    apply_layout, AUTO_CHASE_TICK_MS, BATTLE_AREA_MARGIN, BOARD_X, BOARD_Y, Button, COLORS,
+    draw_arrow, draw_kb_overlay, INTRO_MOVE_TICK_MS, LEGEND_BLOCK_H, LEGEND_ITEMS, lerp_color,
+    MDP_HEAT_HIGH, MDP_HEAT_LOW, MIN_SCREEN_H, MIN_SCREEN_W, PANEL_Y, SCAN_PATH_PAUSE_MS,
+    SCAN_REVEAL_PER_TICK, SCAN_TICK_MS, wrap_text,
+)
 
 
 # #############################################################################
@@ -4276,8 +3994,8 @@ class BattleController:
     # SETUP TOMBOL
     # ------------------------------------------------------------------
     def _build_buttons(self):
-        area = pygame.Rect(BATTLE_AREA_MARGIN, BOARD_Y, SCREEN_W - 2 * BATTLE_AREA_MARGIN,
-                            SCREEN_H - BOARD_Y - BATTLE_AREA_MARGIN)
+        area = pygame.Rect(BATTLE_AREA_MARGIN, BOARD_Y, ui.SCREEN_W - 2 * BATTLE_AREA_MARGIN,
+                            ui.SCREEN_H - BOARD_Y - BATTLE_AREA_MARGIN)
         self.area = area
 
         left_w = 300
@@ -5439,8 +5157,8 @@ class Game:
     # UI
     # ------------------------------------------------------------------
     def _build_ui(self):
-        x = PANEL_X + 16
-        w = PANEL_W - 32
+        x = ui.PANEL_X + 16
+        w = ui.PANEL_W - 32
         y = PANEL_Y + 40
 
         algo_w = w // 3 - 4
@@ -6110,7 +5828,7 @@ class Game:
                             f"-> {answer.verdict}")
 
     def overlay_rect(self):
-        h = int(BOARD_H * 0.55)
+        h = int(ui.BOARD_H * 0.55)
         # overlay menjauh dari baris yang sedang dibahas (sel yang ditanya / tank)
         if self.overlay_kind == "advisor" and self.advisor_cell:
             focus_row = self.advisor_cell[0]
@@ -6119,8 +5837,8 @@ class Game:
         else:
             focus_row = self.tank[0]
         at_top = focus_row >= ROWS // 2
-        y = BOARD_Y + 4 if at_top else BOARD_Y + BOARD_H - h - 4
-        return pygame.Rect(BOARD_X + 4, y, BOARD_W - 8, h)
+        y = BOARD_Y + 4 if at_top else BOARD_Y + ui.BOARD_H - h - 4
+        return pygame.Rect(BOARD_X + 4, y, ui.BOARD_W - 8, h)
 
     def current_overlay_trace(self):
         if self.overlay_kind == "advisor":
@@ -6222,13 +5940,13 @@ class Game:
                     self.close_overlay()
                 return
         if self.command_mode:
-            col, row = (pos[0] - BOARD_X) // CELL, (pos[1] - BOARD_Y) // CELL
-            if BOARD_X <= pos[0] < BOARD_X + BOARD_W and BOARD_Y <= pos[1] < BOARD_Y + BOARD_H \
+            col, row = (pos[0] - BOARD_X) // ui.CELL, (pos[1] - BOARD_Y) // ui.CELL
+            if BOARD_X <= pos[0] < BOARD_X + ui.BOARD_W and BOARD_Y <= pos[1] < BOARD_Y + ui.BOARD_H \
                     and 0 <= row < ROWS and 0 <= col < COLS:
                 self.ask_command((row, col))
                 return
-        if self.algo == "mdp" and BOARD_X <= pos[0] < BOARD_X + BOARD_W and BOARD_Y <= pos[1] < BOARD_Y + BOARD_H:
-            col, row = (pos[0] - BOARD_X) // CELL, (pos[1] - BOARD_Y) // CELL
+        if self.algo == "mdp" and BOARD_X <= pos[0] < BOARD_X + ui.BOARD_W and BOARD_Y <= pos[1] < BOARD_Y + ui.BOARD_H:
+            col, row = (pos[0] - BOARD_X) // ui.CELL, (pos[1] - BOARD_Y) // ui.CELL
             if 0 <= row < ROWS and 0 <= col < COLS:
                 self.inspect_mdp_cell((row, col))
                 return
@@ -6280,11 +5998,11 @@ class Game:
 
     def draw_board(self):
         screen = self.screen
-        board_rect = pygame.Rect(BOARD_X, BOARD_Y, BOARD_W, BOARD_H)
+        board_rect = pygame.Rect(BOARD_X, BOARD_Y, ui.BOARD_W, ui.BOARD_H)
 
         # Medan hanya berubah saat peta berganti / jendela di-resize: gambar sekali,
         # lalu cukup di-blit (352 sel x ikon + label biaya = ~60% waktu satu frame).
-        signature = (CELL, self.map_version)
+        signature = (ui.CELL, self.map_version)
         if signature != self._terrain_sig:
             pygame.draw.rect(screen, COLORS["dirt"], board_rect)
             for r in range(ROWS):
@@ -6301,7 +6019,7 @@ class Game:
             for (r, c) in self.visited_cells:
                 pygame.draw.rect(
                     trail_surf, (*COLORS["search_trail"], 56),
-                    (c * CELL + 6, r * CELL + 6, CELL - 12, CELL - 12),
+                    (c * ui.CELL + 6, r * ui.CELL + 6, ui.CELL - 12, ui.CELL - 12),
                 )
             screen.blit(trail_surf, (BOARD_X, BOARD_Y))
 
@@ -6315,7 +6033,7 @@ class Game:
                 (r, c), g = self.scan_expanded_order[i]
                 t = max(0.0, min(1.0, g / max_g))
                 color = lerp_color(COLORS["scan_wave_near"], COLORS["scan_wave_far"], t)
-                pygame.draw.rect(wave_surf, (*color, 128), (c * CELL + 3, r * CELL + 3, CELL - 6, CELL - 6))
+                pygame.draw.rect(wave_surf, (*color, 128), (c * ui.CELL + 3, r * ui.CELL + 3, ui.CELL - 6, ui.CELL - 6))
             screen.blit(wave_surf, (BOARD_X, BOARD_Y))
 
             frontier_start = max(0, self.scan_revealed_count - SCAN_REVEAL_PER_TICK)
@@ -6323,24 +6041,24 @@ class Game:
                 (r, c), g = self.scan_expanded_order[i]
                 pygame.draw.rect(
                     screen, COLORS["scan_frontier"],
-                    (BOARD_X + c * CELL + 2, BOARD_Y + r * CELL + 2, CELL - 4, CELL - 4),
+                    (BOARD_X + c * ui.CELL + 2, BOARD_Y + r * ui.CELL + 2, ui.CELL - 4, ui.CELL - 4),
                     width=2,
                 )
 
         # lingkaran radius pandang
         if self.drone_state in ("searching", "investigating"):
             vis_surf = self._layer("vision")
-            dcx = self.drone[1] * CELL + CELL // 2
-            dcy = self.drone[0] * CELL + CELL // 2
-            pygame.draw.circle(vis_surf, (*COLORS["vision_ring"], 90), (dcx, dcy), self.vision_radius * CELL, width=2)
+            dcx = self.drone[1] * ui.CELL + ui.CELL // 2
+            dcy = self.drone[0] * ui.CELL + ui.CELL // 2
+            pygame.draw.circle(vis_surf, (*COLORS["vision_ring"], 90), (dcx, dcy), self.vision_radius * ui.CELL, width=2)
             screen.blit(vis_surf, (BOARD_X, BOARD_Y))
 
         # penanda posisi terakhir tank diketahui
         if self.last_known_pos:
             r, c = self.last_known_pos
-            cx = BOARD_X + c * CELL + CELL // 2
-            cy = BOARD_Y + r * CELL + CELL // 2
-            self._draw_dashed_circle(screen, (cx, cy), int(CELL * 0.4), COLORS["lkp_marker"])
+            cx = BOARD_X + c * ui.CELL + ui.CELL // 2
+            cy = BOARD_Y + r * ui.CELL + ui.CELL // 2
+            self._draw_dashed_circle(screen, (cx, cy), int(ui.CELL * 0.4), COLORS["lkp_marker"])
 
         # jalur aktif
         path_color_key = "search_active"
@@ -6351,7 +6069,7 @@ class Game:
         if self.last_path:
             path_surf = self._layer("path")
             for (r, c) in self.last_path:
-                pygame.draw.rect(path_surf, (*COLORS[path_color_key], 153), (c * CELL + 6, r * CELL + 6, CELL - 12, CELL - 12))
+                pygame.draw.rect(path_surf, (*COLORS[path_color_key], 153), (c * ui.CELL + 6, r * ui.CELL + 6, ui.CELL - 12, ui.CELL - 12))
             screen.blit(path_surf, (BOARD_X, BOARD_Y))
 
         self._draw_drone_b_layers()
@@ -6366,8 +6084,8 @@ class Game:
         """Layer transparan seukuran papan yang dipakai ulang antar-frame (hanya dikosongkan),
         bukan dialokasikan ulang ~1,2 MB per layer per frame."""
         layer = self._layers.get(name)
-        if layer is None or layer.get_size() != (BOARD_W, BOARD_H):
-            layer = self._layers[name] = pygame.Surface((BOARD_W, BOARD_H), pygame.SRCALPHA)
+        if layer is None or layer.get_size() != (ui.BOARD_W, ui.BOARD_H):
+            layer = self._layers[name] = pygame.Surface((ui.BOARD_W, ui.BOARD_H), pygame.SRCALPHA)
         else:
             layer.fill((0, 0, 0, 0))
         return layer
@@ -6394,64 +6112,64 @@ class Game:
 
     def draw_cell(self, terrain, r, c):
         screen = self.screen
-        x = BOARD_X + c * CELL
-        y = BOARD_Y + r * CELL
+        x = BOARD_X + c * ui.CELL
+        y = BOARD_Y + r * ui.CELL
         checker = (r + c) % 2 == 0
         base = COLORS["dirt"] if checker else COLORS["dirt_alt"]
-        pygame.draw.rect(screen, base, (x, y, CELL, CELL))
+        pygame.draw.rect(screen, base, (x, y, ui.CELL, ui.CELL))
 
         if terrain == TREE:
-            pygame.draw.rect(screen, COLORS["tree_trunk"], (x + CELL // 2 - 2, y + int(CELL * 0.55), 4, int(CELL * 0.4)))
-            pygame.draw.circle(screen, COLORS["tree_canopy"], (x + CELL // 2, y + int(CELL * 0.42)), int(CELL * 0.36))
+            pygame.draw.rect(screen, COLORS["tree_trunk"], (x + ui.CELL // 2 - 2, y + int(ui.CELL * 0.55), 4, int(ui.CELL * 0.4)))
+            pygame.draw.circle(screen, COLORS["tree_canopy"], (x + ui.CELL // 2, y + int(ui.CELL * 0.42)), int(ui.CELL * 0.36))
         elif terrain == ROCK:
-            pygame.draw.ellipse(screen, COLORS["rock"], (x + int(CELL * 0.12), y + int(CELL * 0.27), int(CELL * 0.76), int(CELL * 0.56)))
-            pygame.draw.ellipse(screen, COLORS["rock_dark"], (x + int(CELL * 0.44), y + int(CELL * 0.48), int(CELL * 0.32), int(CELL * 0.24)))
+            pygame.draw.ellipse(screen, COLORS["rock"], (x + int(ui.CELL * 0.12), y + int(ui.CELL * 0.27), int(ui.CELL * 0.76), int(ui.CELL * 0.56)))
+            pygame.draw.ellipse(screen, COLORS["rock_dark"], (x + int(ui.CELL * 0.44), y + int(ui.CELL * 0.48), int(ui.CELL * 0.32), int(ui.CELL * 0.24)))
         elif terrain == RIVER:
-            pygame.draw.rect(screen, COLORS["river"] if checker else COLORS["river_alt"], (x, y, CELL, CELL))
+            pygame.draw.rect(screen, COLORS["river"] if checker else COLORS["river_alt"], (x, y, ui.CELL, ui.CELL))
         elif terrain == BRIDGE:
-            pygame.draw.rect(screen, COLORS["bridge"], (x, y, CELL, CELL))
+            pygame.draw.rect(screen, COLORS["bridge"], (x, y, ui.CELL, ui.CELL))
             self.draw_bridge_ties(x, y, r, c)
         elif terrain == ARTILLERY:
-            pygame.draw.circle(screen, COLORS["artillery_body"], (x + int(CELL * 0.5), y + int(CELL * 0.6)), int(CELL * 0.24))
-            pygame.draw.line(screen, COLORS["artillery_barrel"], (x + int(CELL * 0.5), y + int(CELL * 0.55)), (x + int(CELL * 0.9), y + int(CELL * 0.2)), 4)
+            pygame.draw.circle(screen, COLORS["artillery_body"], (x + int(ui.CELL * 0.5), y + int(ui.CELL * 0.6)), int(ui.CELL * 0.24))
+            pygame.draw.line(screen, COLORS["artillery_barrel"], (x + int(ui.CELL * 0.5), y + int(ui.CELL * 0.55)), (x + int(ui.CELL * 0.9), y + int(ui.CELL * 0.2)), 4)
         elif terrain == CAMP:
-            pygame.draw.rect(screen, COLORS["camp_tent_dark"], (x + 2, y + int(CELL * 0.55), CELL - 4, int(CELL * 0.4)))
+            pygame.draw.rect(screen, COLORS["camp_tent_dark"], (x + 2, y + int(ui.CELL * 0.55), ui.CELL - 4, int(ui.CELL * 0.4)))
             pygame.draw.polygon(screen, COLORS["camp_tent"], [
-                (x + 2, y + int(CELL * 0.58)),
-                (x + CELL // 2, y + int(CELL * 0.1)),
-                (x + CELL - 2, y + int(CELL * 0.58)),
+                (x + 2, y + int(ui.CELL * 0.58)),
+                (x + ui.CELL // 2, y + int(ui.CELL * 0.1)),
+                (x + ui.CELL - 2, y + int(ui.CELL * 0.58)),
             ])
         elif terrain == RUIN:
-            pygame.draw.rect(screen, COLORS["ruin_wall"], (x + 3, y + int(CELL * 0.3), CELL - 6, int(CELL * 0.65)))
+            pygame.draw.rect(screen, COLORS["ruin_wall"], (x + 3, y + int(ui.CELL * 0.3), ui.CELL - 6, int(ui.CELL * 0.65)))
             pygame.draw.lines(screen, COLORS["ruin_crack"], False, [
-                (x + int(CELL * 0.3), y + int(CELL * 0.3)),
-                (x + int(CELL * 0.45), y + int(CELL * 0.6)),
-                (x + int(CELL * 0.35), y + int(CELL * 0.95)),
+                (x + int(ui.CELL * 0.3), y + int(ui.CELL * 0.3)),
+                (x + int(ui.CELL * 0.45), y + int(ui.CELL * 0.6)),
+                (x + int(ui.CELL * 0.35), y + int(ui.CELL * 0.95)),
             ], 1)
-            pygame.draw.line(screen, COLORS["ruin_crack"], (x + 3, y + int(CELL * 0.3)), (x + int(CELL * 0.6), y + int(CELL * 0.08)), 1)
+            pygame.draw.line(screen, COLORS["ruin_crack"], (x + 3, y + int(ui.CELL * 0.3)), (x + int(ui.CELL * 0.6), y + int(ui.CELL * 0.08)), 1)
 
         self.draw_cost_label(terrain, x, y)
 
     def draw_bridge_ties(self, x, y, r, c):
         axis = self.get_river_axis(r, c)
         col = (0, 0, 0)
-        surf = pygame.Surface((CELL, CELL), pygame.SRCALPHA)
+        surf = pygame.Surface((ui.CELL, ui.CELL), pygame.SRCALPHA)
         if axis == "vertical":
             for i in range(1, 4):
-                pygame.draw.line(surf, (*col, 76), (i * CELL / 4, 0), (i * CELL / 4, CELL), 1)
+                pygame.draw.line(surf, (*col, 76), (i * ui.CELL / 4, 0), (i * ui.CELL / 4, ui.CELL), 1)
         elif axis == "horizontal":
             for i in range(1, 4):
-                pygame.draw.line(surf, (*col, 76), (0, i * CELL / 4), (CELL, i * CELL / 4), 1)
+                pygame.draw.line(surf, (*col, 76), (0, i * ui.CELL / 4), (ui.CELL, i * ui.CELL / 4), 1)
         else:
             sign = 1 if axis == "diag-main" else -1
             for i in (-1, 0, 1):
-                off = i * CELL * 0.6
+                off = i * ui.CELL * 0.6
                 if sign == 1:
-                    p0 = (-CELL + off, -CELL)
-                    p1 = (2 * CELL + off, 2 * CELL)
+                    p0 = (-ui.CELL + off, -ui.CELL)
+                    p1 = (2 * ui.CELL + off, 2 * ui.CELL)
                 else:
-                    p0 = (2 * CELL + off, -CELL)
-                    p1 = (-CELL + off, 2 * CELL)
+                    p0 = (2 * ui.CELL + off, -ui.CELL)
+                    p1 = (-ui.CELL + off, 2 * ui.CELL)
                 pygame.draw.line(surf, (*col, 76), p0, p1, 1)
         self.screen.blit(surf, (x, y))
 
@@ -6487,7 +6205,7 @@ class Game:
         color = COLORS["cost_label_blocked"] if blocked else COLORS["cost_label"]
         txt = self.font_cost.render(label, True, color)
         rect = txt.get_rect()
-        rect.bottomright = (x + CELL - 3, y + CELL - 3)
+        rect.bottomright = (x + ui.CELL - 3, y + ui.CELL - 3)
         outline = self.font_cost.render(label, True, (0, 0, 0))
         for ox, oy in [(-1, 0), (1, 0), (0, -1), (0, 1)]:
             self.screen.blit(outline, (rect.x + ox, rect.y + oy))
@@ -6496,18 +6214,18 @@ class Game:
     def draw_tank(self):
         screen = self.screen
         r, c = self.tank
-        cx = BOARD_X + c * CELL + CELL // 2
-        cy = BOARD_Y + r * CELL + CELL // 2
+        cx = BOARD_X + c * ui.CELL + ui.CELL // 2
+        cy = BOARD_Y + r * ui.CELL + ui.CELL // 2
         dr, dc = self.tank_dir
 
-        body_w, body_h = int(CELL * 0.64), int(CELL * 0.48)
+        body_w, body_h = int(ui.CELL * 0.64), int(ui.CELL * 0.48)
         pygame.draw.rect(screen, COLORS["tank"], (cx - body_w // 2, cy - body_h // 2, body_w, body_h))
-        track_h = int(CELL * 0.1)
-        track_w = int(CELL * 0.68)
-        pygame.draw.rect(screen, COLORS["tank_dark"], (cx - track_w // 2, cy - int(CELL * 0.3), track_w, track_h))
-        pygame.draw.rect(screen, COLORS["tank_dark"], (cx - track_w // 2, cy + int(CELL * 0.2), track_w, track_h))
-        pygame.draw.circle(screen, COLORS["tank_dark"], (cx, cy), int(CELL * 0.18))
-        barrel_len = CELL * 0.36
+        track_h = int(ui.CELL * 0.1)
+        track_w = int(ui.CELL * 0.68)
+        pygame.draw.rect(screen, COLORS["tank_dark"], (cx - track_w // 2, cy - int(ui.CELL * 0.3), track_w, track_h))
+        pygame.draw.rect(screen, COLORS["tank_dark"], (cx - track_w // 2, cy + int(ui.CELL * 0.2), track_w, track_h))
+        pygame.draw.circle(screen, COLORS["tank_dark"], (cx, cy), int(ui.CELL * 0.18))
+        barrel_len = ui.CELL * 0.36
         pygame.draw.line(screen, COLORS["tank_dark"], (cx, cy), (cx + dc * barrel_len, cy + dr * barrel_len), 4)
 
     def draw_drone(self):
@@ -6519,15 +6237,15 @@ class Game:
     def _draw_drone_icon(self, pos, body, dark, label):
         screen = self.screen
         r, c = pos
-        cx = BOARD_X + c * CELL + CELL // 2
-        cy = BOARD_Y + r * CELL + CELL // 2
-        radius = CELL * 0.32
+        cx = BOARD_X + c * ui.CELL + ui.CELL // 2
+        cy = BOARD_Y + r * ui.CELL + ui.CELL // 2
+        radius = ui.CELL * 0.32
 
         for ox, oy in ((-1, -1), (1, -1), (-1, 1), (1, 1)):
             arm_x, arm_y = cx + ox * radius, cy + oy * radius
             pygame.draw.line(screen, dark, (cx, cy), (arm_x, arm_y), 2)
-            pygame.draw.circle(screen, dark, (arm_x, arm_y), int(CELL * 0.09))
-        pygame.draw.circle(screen, body, (cx, cy), int(CELL * 0.14))
+            pygame.draw.circle(screen, dark, (arm_x, arm_y), int(ui.CELL * 0.09))
+        pygame.draw.circle(screen, body, (cx, cy), int(ui.CELL * 0.14))
         tag = self.font_cost.render(label, True, COLORS["text_cream"])
         screen.blit(tag, (cx - tag.get_width() // 2, cy - int(radius) - 12))
 
@@ -6539,23 +6257,23 @@ class Game:
             layer = self._layer("drone_b")
             if ring:
                 pygame.draw.circle(layer, (*COLORS["drone_b"], 90),
-                                   (b.pos[1] * CELL + CELL // 2, b.pos[0] * CELL + CELL // 2),
-                                   self.vision_radius * CELL, width=2)
+                                   (b.pos[1] * ui.CELL + ui.CELL // 2, b.pos[0] * ui.CELL + ui.CELL // 2),
+                                   self.vision_radius * ui.CELL, width=2)
             for (r, c) in b.path:
-                pygame.draw.rect(layer, (*COLORS["drone_b"], 110), (c * CELL + 10, r * CELL + 10, CELL - 20, CELL - 20))
+                pygame.draw.rect(layer, (*COLORS["drone_b"], 110), (c * ui.CELL + 10, r * ui.CELL + 10, ui.CELL - 20, ui.CELL - 20))
             self.screen.blit(layer, (BOARD_X, BOARD_Y))
         if b.last_known_pos:
             r, c = b.last_known_pos
-            self._draw_dashed_circle(self.screen, (BOARD_X + c * CELL + CELL // 2, BOARD_Y + r * CELL + CELL // 2),
-                                     int(CELL * 0.32), COLORS["drone_b"])
+            self._draw_dashed_circle(self.screen, (BOARD_X + c * ui.CELL + ui.CELL // 2, BOARD_Y + r * ui.CELL + ui.CELL // 2),
+                                     int(ui.CELL * 0.32), COLORS["drone_b"])
 
     def _draw_command_layers(self):
         """Jangkauan radar komando (saat radio aktif) + sel yang terakhir ditanyakan."""
         if self.command_mode:
             tr, tc = self.tank
-            self.screen.set_clip(pygame.Rect(BOARD_X, BOARD_Y, BOARD_W, BOARD_H))   # lingkaran tidak keluar papan
-            self._draw_dashed_circle(self.screen, (BOARD_X + tc * CELL + CELL // 2, BOARD_Y + tr * CELL + CELL // 2),
-                                     COMMAND_RADAR_RADIUS * CELL, (120, 200, 160))
+            self.screen.set_clip(pygame.Rect(BOARD_X, BOARD_Y, ui.BOARD_W, ui.BOARD_H))   # lingkaran tidak keluar papan
+            self._draw_dashed_circle(self.screen, (BOARD_X + tc * ui.CELL + ui.CELL // 2, BOARD_Y + tr * ui.CELL + ui.CELL // 2),
+                                     COMMAND_RADAR_RADIUS * ui.CELL, (120, 200, 160))
             self.screen.set_clip(None)
         if self.advisor_cell is not None and (self.command_mode or self.overlay_kind == "advisor"):
             r, c = self.advisor_cell
@@ -6563,7 +6281,7 @@ class Game:
             if self.advisor_query == "Visible":      # terlihat drone = merah, tidak terlihat = hijau
                 good, bad = bad, good
             color = {"YA": good, "TIDAK": bad}.get(self.advisor_verdict, (240, 170, 80))
-            pygame.draw.rect(self.screen, color, (BOARD_X + c * CELL + 1, BOARD_Y + r * CELL + 1, CELL - 2, CELL - 2),
+            pygame.draw.rect(self.screen, color, (BOARD_X + c * ui.CELL + 1, BOARD_Y + r * ui.CELL + 1, ui.CELL - 2, ui.CELL - 2),
                              width=3, border_radius=3)
 
     def draw_legend(self):
@@ -6572,11 +6290,11 @@ class Game:
             'Angka di pojok tiap tile = biaya tempuh DRONE (biaya 1/tanah tidak ditulis); "X" = terhalang total.',
             True, COLORS["text_cream"],
         )
-        screen.blit(note, (BOARD_X, LEGEND_Y))
+        screen.blit(note, (BOARD_X, ui.LEGEND_Y))
 
-        col_w = (BOARD_W // 2)
+        col_w = (ui.BOARD_W // 2)
         line_h = 16
-        start_y = LEGEND_Y + 20
+        start_y = ui.LEGEND_Y + 20
         for i, (color_key, label) in enumerate(LEGEND_ITEMS):
             col = i // 9
             row = i % 9
@@ -6588,17 +6306,17 @@ class Game:
 
     def draw_map_debug(self):
         screen = self.screen
-        box = pygame.Rect(BOARD_X, LEGEND_Y, BOARD_W, LEGEND_BLOCK_H - 10)
+        box = pygame.Rect(BOARD_X, ui.LEGEND_Y, ui.BOARD_W, LEGEND_BLOCK_H - 10)
         pygame.draw.rect(screen, (20, 29, 17), box, border_radius=7)
         pygame.draw.rect(screen, COLORS["panel_border"], box, width=1, border_radius=7)
         for i, line in enumerate(format_map_debug_lines(self.map_stats)):
             color = COLORS["accent_hover"] if i == 0 else COLORS["text_cream"]
             text = self.font_small.render(line, True, color)
-            screen.blit(text, (BOARD_X + 10, LEGEND_Y + 8 + i * MAP_DEBUG_LINE_H))
+            screen.blit(text, (BOARD_X + 10, ui.LEGEND_Y + 8 + i * MAP_DEBUG_LINE_H))
 
     def _render_mdp_layer(self, sol, k):
         """Heatmap V_k(s) + panah pi_k(s) (atau angka V_k) untuk seluruh papan."""
-        surf = pygame.Surface((BOARD_W, BOARD_H), pygame.SRCALPHA)
+        surf = pygame.Surface((ui.BOARD_W, ui.BOARD_H), pygame.SRCALPHA)
         V = sol.value_array(k)
         policy = sol.policy(k)
         values = [V[i] for i in sol.free_ids]
@@ -6606,7 +6324,7 @@ class Game:
         span = (high - low) or 1.0
         for i in range(sol.n):
             r, c = divmod(i, COLS)
-            cell = (c * CELL, r * CELL, CELL, CELL)
+            cell = (c * ui.CELL, r * ui.CELL, ui.CELL, ui.CELL)
             kind = sol.kind[i]
             if kind == "free":
                 t = (V[i] - low) / span
@@ -6621,14 +6339,14 @@ class Game:
                 r, c = divmod(i, COLS)
                 label = self.font_cost.render(f"{V[i]:.1f}", True, COLORS["text_cream"])
                 shade = self.font_cost.render(f"{V[i]:.1f}", True, (20, 28, 18))
-                pos = (c * CELL + (CELL - label.get_width()) // 2, r * CELL + (CELL - label.get_height()) // 2)
+                pos = (c * ui.CELL + (ui.CELL - label.get_width()) // 2, r * ui.CELL + (ui.CELL - label.get_height()) // 2)
                 surf.blit(shade, (pos[0] + 1, pos[1] + 1))
                 surf.blit(label, pos)
         else:
             for i in sol.free_ids:
                 r, c = divmod(i, COLS)
                 dr, dc = MDP_ACTIONS[policy[i]][1]
-                draw_arrow(surf, (236, 240, 214), (c * CELL + CELL // 2, r * CELL + CELL // 2), (dc, dr), CELL * 0.30)
+                draw_arrow(surf, (236, 240, 214), (c * ui.CELL + ui.CELL // 2, r * ui.CELL + ui.CELL // 2), (dc, dr), ui.CELL * 0.30)
         return surf
 
     def _draw_mdp_layer(self):
@@ -6636,7 +6354,7 @@ class Game:
             return
         sol, _ = self.mdp_solution(self.tank)
         k = self._mdp_k(sol)
-        key = (k, self.mdp_view, CELL, BOARD_W, BOARD_H)
+        key = (k, self.mdp_view, ui.CELL, ui.BOARD_W, ui.BOARD_H)
         cached = self._mdp_layer
         if cached is None or cached[0] is not sol or cached[1] != key:
             cached = self._mdp_layer = (sol, key, self._render_mdp_layer(sol, k))
@@ -6644,12 +6362,12 @@ class Game:
 
     def draw_mdp_legend(self):
         screen = self.screen
-        box = pygame.Rect(BOARD_X, LEGEND_Y, BOARD_W, LEGEND_BLOCK_H - 10)
+        box = pygame.Rect(BOARD_X, ui.LEGEND_Y, ui.BOARD_W, LEGEND_BLOCK_H - 10)
         pygame.draw.rect(screen, (20, 29, 17), box, border_radius=7)
         pygame.draw.rect(screen, COLORS["panel_border"], box, width=1, border_radius=7)
         sol, cached = self.mdp_solution(self.tank)
         k = self._mdp_k(sol)
-        x, y = BOARD_X + 10, LEGEND_Y + 8
+        x, y = BOARD_X + 10, ui.LEGEND_Y + 8
         screen.blit(self.font_ui_bold.render("MDP -- kebijakan drone dari Value Iteration (menuju posisi tank)", True,
                                              COLORS["accent_hover"]), (x, y))
         y += 24
@@ -6677,25 +6395,25 @@ class Game:
         y += 20
         for line in wrap_text("Klik sel di peta: lihat perhitungan Bellman Q(s,a). Mengejar / menyelidiki memakai kebijakan "
                               "(bisa meleset sesuai slip); patroli tetap A*. Panah/angka mengikuti iterasi yang dipilih (< >).",
-                              self.font_legend, BOARD_W - 20):
+                              self.font_legend, ui.BOARD_W - 20):
             screen.blit(self.font_legend.render(line, True, COLORS["text_dim"]), (x, y))
             y += 15
 
     def draw_status(self):
         screen = self.screen
-        rect = pygame.Rect(BOARD_X, STATUS_Y, BOARD_W, 34)
+        rect = pygame.Rect(BOARD_X, ui.STATUS_Y, ui.BOARD_W, 34)
         color = COLORS["danger"] if self.status_caught else COLORS["panel_border"]
         pygame.draw.rect(screen, (20, 29, 17), rect, border_radius=7)
         pygame.draw.rect(screen, color, rect, width=1, border_radius=7)
         text_color = COLORS["danger"] if self.status_caught else COLORS["text_dim"]
-        lines = wrap_text(self.status_text, self.font_ui, BOARD_W - 20)
+        lines = wrap_text(self.status_text, self.font_ui, ui.BOARD_W - 20)
         for i, line in enumerate(lines[:2]):
             txt = self.font_ui.render(line, True, text_color)
-            screen.blit(txt, (BOARD_X + 10, STATUS_Y + 6 + i * 15))
+            screen.blit(txt, (BOARD_X + 10, ui.STATUS_Y + 6 + i * 15))
 
     def draw_panel(self):
         screen = self.screen
-        panel_rect = pygame.Rect(PANEL_X, PANEL_Y, PANEL_W, SCREEN_H - PANEL_Y - 20)
+        panel_rect = pygame.Rect(ui.PANEL_X, PANEL_Y, ui.PANEL_W, ui.SCREEN_H - PANEL_Y - 20)
         pygame.draw.rect(screen, COLORS["panel"], panel_rect, border_radius=12)
         pygame.draw.rect(screen, COLORS["panel_border"], panel_rect, width=1, border_radius=12)
 
@@ -6830,7 +6548,7 @@ def main():
 
     # RESIZABLE: jendela boleh ditarik / di-maximize. Ukuran layar
     # sebenarnya ikut berubah, bukan sekadar gambar yang diperbesar.
-    screen = pygame.display.set_mode((SCREEN_W, SCREEN_H), pygame.RESIZABLE)
+    screen = pygame.display.set_mode((ui.SCREEN_W, ui.SCREEN_H), pygame.RESIZABLE)
     clock = pygame.time.Clock()
 
     game = Game(screen)
