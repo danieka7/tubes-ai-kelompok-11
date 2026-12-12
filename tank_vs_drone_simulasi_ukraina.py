@@ -1,15 +1,15 @@
-"""Tank vs Drone Simulasi Ukraina 
+"""Tank vs Drone Simulasi Ukraina -- titik masuk dan main loop.
 
-Dibuat otomatis dengan menggabungkan modul-modul proyek (world, pathfinding, ui,
+Kode dipecah per topik dengan urutan dependensi: world, pathfinding, ui,
 battle, balance, npc_local_search, kb, planner, command, mdp, battle_ui, game,
-main) sesuai urutan dependensi. Isi dan nomor BAGIAN sama dengan versi modul.
+lalu file ini. Nomor BAGIAN di tiap modul sama dengan versi satu file.
 
 Basis pengetahuan tetap dibaca dari kb_rules.txt di folder yang sama; bila file
 itu tidak ada, aturan bawaan (DEFAULT_RULES) yang dipakai.
 Skema aksi planner logistik dibaca dari drone_domain.txt; bila file itu tidak ada
 atau salah sintaks, DEFAULT_LOGISTICS_SCHEMAS yang dipakai.
 
-Jalankan:  python tank_vs_drone_satu_file.py [--tune [n] | --mdp-report]
+Jalankan:  python tank_vs_drone_simulasi_ukraina.py [--tune [n] | --mdp-report]
 """
 import sys
 

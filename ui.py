@@ -108,6 +108,7 @@ def apply_layout(win_w, win_h):
       - Sisa lebar diberikan ke panel kanan, jadi panel ikut melebar.
     """
     # Variabel-variabel ini global karena dibaca oleh banyak fungsi gambar.
+    # Modul lain wajib membacanya lewat ui.CELL dst.; `from ui import CELL` menyalin nilai lama.
     global CELL, BOARD_W, BOARD_H, PANEL_X, PANEL_W
     global LEGEND_Y, STATUS_Y, SCREEN_W, SCREEN_H
 

@@ -7,7 +7,7 @@ Dokumen ini hanya menjelaskan tambahan **Tahap 5** pada simulasi *Tank vs Drone*
 | 10     | LLM sebagai agent (tools, execution loop, memori)  | [`llm_agents.py`](llm_agents.py), [`llm_client.py`](llm_client.py) |
 | 11     | Multi-agent system (Agent-as-a-Tool)               | `OperatorDrone` di [`llm_agents.py`](llm_agents.py)             |
 
-LLM lokal dipasang ke mode battle. Integrasinya ke game ada di `BattleController` pada [`tank_vs_drone_simulasi_ukraina.py`](tank_vs_drone_simulasi_ukraina.py). Penjelasan Tahap 4 (Materi 07–09) ada di branch `Tahap-4`.
+LLM lokal dipasang ke mode battle. Integrasinya ke game ada di `BattleController` pada [`battle_ui.py`](battle_ui.py). Penjelasan Tahap 4 (Materi 07–09) ada di branch `Tahap-4`.
 
 ---
 
@@ -19,6 +19,30 @@ python tank_vs_drone_simulasi_ukraina.py   # permainan
 python train_agent.py 6 1000               # training Agen Pelatih tanpa layar
 python -m unittest test_llm_agents         # tes offline
 ```
+
+---
+
+## Struktur kode
+
+Kode game dipecah per topik. Urutan di tabel juga urutan impor: sebuah modul hanya mengimpor modul di atasnya.
+
+| File                                                                 | Isi                                                        |
+| -------------------------------------------------------------------- | ---------------------------------------------------------- |
+| [`world.py`](world.py)                                               | Konstanta medan, pembangkit peta (CSP)                     |
+| [`pathfinding.py`](pathfinding.py)                                   | UCS / A*, line of sight, pola pencarian                    |
+| [`ui.py`](ui.py)                                                     | Warna, tata letak layar, tombol, overlay inferensi         |
+| [`battle.py`](battle.py)                                             | Minimax / Alpha-Beta, loadout, `Encounter`, simulasi duel untuk LLM |
+| [`balance.py`](balance.py)                                           | Local search untuk keseimbangan, `--tune`                  |
+| [`npc_local_search.py`](npc_local_search.py)                         | Hill Climbing & Simulated Annealing untuk NPC              |
+| [`kb.py`](kb.py)                                                     | Knowledge base FOL, resolusi, pemuat `kb_rules.txt`        |
+| [`planner.py`](planner.py)                                           | STRIPS, planning graph                                     |
+| [`command.py`](command.py)                                           | Pusat komando musuh (KB + planner logistik)                |
+| [`mdp.py`](mdp.py)                                                   | MDP, value iteration, Bayes & MEU, `--mdp-report`          |
+| [`battle_ui.py`](battle_ui.py)                                       | `BattleController` dan `BattleHUD` (mode battle)           |
+| [`game.py`](game.py)                                                 | Kelas `Game` (mode eksplorasi)                             |
+| [`tank_vs_drone_simulasi_ukraina.py`](tank_vs_drone_simulasi_ukraina.py) | `main()`: titik masuk dan main loop                    |
+
+Ukuran tata letak (`CELL`, `PANEL_X`, `SCREEN_W`, dan lainnya) diubah `apply_layout()` saat jendela di-resize. Modul lain membacanya lewat `ui.CELL`, bukan `from ui import CELL`, agar nilai terbaru yang terbaca.
 
 ---
 
